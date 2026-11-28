@@ -1016,6 +1016,17 @@ function selftest() {
       trap('가드 앞의 조건 없는 exit 0 을 잡는다', hookProblems('h', ['#!/usr/bin/env bash', 'exit 0', 'out=$(node scripts/check-a.mjs) || exit 1'].join('\n'), ['check-a']).some(p => /조건 없이/.test(p)));
       trap('조건 안의 exit 0 은 정상이다', hookProblems('h', hookOk, ['check-a']).length === 0 && hookOk.includes('  exit 0'));
       trap('본문을 비우고 주석만 남기면 세 건 다 잡는다', hookProblems('h', ['#!/usr/bin/env bash', '# node scripts/check-a.mjs · exit 1 설명', 'exit 0'].join('\n'), ['check-a']).length >= 2);
+      // 395(388~392 리뷰 H-2): **끄면서 이유를 적는** 모양 — 389 는 줄 전체 일치만 봐서 전부 통과했다.
+      const offShape = (...extra) => hookProblems('h', ['#!/usr/bin/env bash', ...extra, 'out=$(node scripts/check-a.mjs) || exit 1', 'exit 0'].join('\n'), ['check-a']);
+      trap('exit 0 뒤에 주석이 붙어도 잡는다', offShape('exit 0  # 11-29 급해서 잠깐 끈다').some(p => /빠져나간다/.test(p)));
+      trap('exit 0; 도 잡는다', offShape('exit 0;').some(p => /빠져나간다/.test(p)));
+      trap('exec true 도 잡는다', offShape('exec true').some(p => /빠져나간다/.test(p)));
+      trap('trap … exit 0 을 잡는다', offShape('trap "exit 0" EXIT').some(p => /trap/.test(p)));
+      trap('가드가 함수 안에만 있고 아무도 부르지 않으면 잡는다', hookProblems('h', ['#!/usr/bin/env bash', 'run_guards() {', '  out=$(node scripts/check-a.mjs) || exit 1', '}', 'exit 0'].join('\n'), ['check-a']).some(p => /함수/.test(p)));
+      trap('그 함수를 부르면 조용하다', hookProblems('h', ['#!/usr/bin/env bash', 'run_guards() {', '  out=$(node scripts/check-a.mjs) || exit 1', '}', 'run_guards', 'exit 0'].join('\n'), ['check-a']).length === 0);
+      trap('조건 안의 exit 0 은 여전히 정상이다', hookProblems('h', ['#!/usr/bin/env bash', 'if [ "$SKIP" = "1" ]; then', '  exit 0', 'fi', 'out=$(node scripts/check-a.mjs) || exit 1', 'exit 0'].join('\n'), ['check-a']).length === 0);
+      trap('while 블록 안의 exit 0 도 정상이다', hookProblems('h', ['#!/usr/bin/env bash', 'while read -r x; do', '  exit 0', 'done', 'out=$(node scripts/check-a.mjs) || exit 1'].join('\n'), ['check-a']).length === 0);
+      trap('블록을 닫은 뒤의 exit 0 은 잡는다', hookProblems('h', ['#!/usr/bin/env bash', 'if [ "$SKIP" = "1" ]; then', '  echo 가', 'fi', 'exit 0', 'out=$(node scripts/check-a.mjs) || exit 1'].join('\n'), ['check-a']).some(p => /빠져나간다/.test(p)));
       // 387(381~383 리뷰 M-5): 반영 칸이 **끝난 묶음**을 "앞으로 닫을 묶음" 으로 가리키면 잡는다.
       trap('미반영이 끝난 묶음을 가리키면 잡는다', reflectBatchProblems('r.md', '| L-1 | 가 | 미반영 — **383** |', 383).length === 1);
       trap('미반영이 앞으로 올 묶음을 가리키면 조용하다', reflectBatchProblems('r.md', '| L-1 | 가 | 미반영 — **384** |', 383).length === 0);
@@ -2006,7 +2017,11 @@ function shellCode(text) {
  * 보는 것: ⓐ 가드 셋을 **코드에서** 부르는가 ⓑ 실패 때 `exit 1` 이 **코드에** 있는가
  * ⓒ 가드를 부르기 **전에** 들여쓰지 않은 `exit 0` 으로 빠져나가지 않는가(리뷰가 심은 변이가
  * 정확히 그 모양이었다 — 조건 없이 그 줄만 넣으면 훅이 아무것도 하지 않는다).
- * 조건 안의 빠져나감(`  exit 0`·`… && exit 0`)은 정상이다(건너뛸 푸시가 있다).
+ * 조건 안의 빠져나감(`… && exit 0`)은 정상이다(건너뛸 푸시가 있다).
+ *
+ * **한계**(395, 388~392 리뷰 H-2 ⓓ): 가드를 **부르면서 인수로 무력화**하는 변이
+ * (`node "$script" --help`)는 이 검사가 보지 못한다 — 이름이 그대로 있기 때문이다. 인수의 뜻을
+ * 알아야 하는 판정이라 사람이 본다(㉒·게이트 쪽에 적어 둔 것과 같은 경계선, 352).
  */
 function hookProblems(rel, text, guards) {
   const out = [];
@@ -2015,10 +2030,48 @@ function hookProblems(rel, text, guards) {
   const missing = guards.filter(g => !code.includes(g));
   if (missing.length > 0) out.push(`${rel}: 문서가 약속한 기록 가드를 **코드에서** 부르지 않는다 — 빠진 것: ${missing.join(" · ")}(주석은 도는 것이 아니다, 389)`);
   if (!/^[^#\n]*\bexit 1\b/m.test(code)) out.push(`${rel}: 실패할 때 \`exit 1\` 하는 자리가 **코드에** 없다 — "푸시가 막힌다" 는 약속이 거짓이 된다(389)`);
+  // 395(388~392 리뷰 H-2): 389 는 `/^exit 0\s*$/` **줄 전체 일치**만 봤다. 그래서 `exit 0 # 급해서 잠깐`,
+  //      `exit 0;`, 들여쓴 `  exit 0`(함수 몸) 이 전부 통과했다 — 386 이 YAML 쪽에서 닫은
+  //      "끄면서 이유를 적는" 모양의 **셸 쌍둥이**다. 주석을 떼고 `exit 0` 을 낱말로 본다.
+  const EARLY_OFF = /^\s*(?:exit\s+0\s*;?|exec\s+true|exec\s+\/bin\/true|return\s+0)\s*$/;
+  // 395: 줄 **끝** 주석을 떼고 본다 — `shellCode` 는 줄이 `#` 로 시작할 때만 비우므로
+  //      `exit 0  # 급해서 잠깐` 이 그대로 남아 낱말 검사가 막혔다(덫이 그 자리에서 실패해 알았다).
+  const bare = l => l.replace(/\s+#.*$/, '');
+  // 395: **블록 깊이**를 센다 — `if … then / exit 0 / fi` 안의 빠져나감은 정상이다(건너뛸 푸시가
+  //      있다). 넓히기만 했을 때 389 의 덫("도는 훅은 조용하다")이 실패해 알았다.
+  const depths = [];
+  let depth = 0;
+  for (const line of lines) {
+    const opens = /^\s*(?:if|while|until|for|case)\b/.test(line);
+    const closes = /^\s*(?:fi|done|esac)\b/.test(line);
+    if (closes) depth = Math.max(0, depth - 1);
+    depths.push(depth);
+    if (opens) depth += 1;
+  }
   const firstGuard = lines.findIndex(l => guards.some(g => l.includes(g)));
   if (firstGuard > 0) {
-    const early = lines.slice(0, firstGuard).findIndex(l => /^exit 0\s*$/.test(l));
-    if (early >= 0) out.push(`${rel}: 가드를 부르기 전 ${early + 1}번째 줄에서 **조건 없이 \`exit 0\`** 한다 — 훅이 아무것도 막지 않는다(389)`);
+    const early = lines.slice(0, firstGuard).findIndex((l, i) => depths[i] === 0 && EARLY_OFF.test(bare(l)));
+    if (early >= 0) out.push(`${rel}: 가드를 부르기 전 ${early + 1}번째 줄에서 **조건 없이 빠져나간다**(\`${lines[early].trim()}\`) — 훅이 아무것도 막지 않는다(389·395)`);
+  }
+  // 395: `trap "exit 0" EXIT` 은 **끝에서 종료 코드를 덮어쓴다** — 가드가 실패해도 0 으로 나간다.
+  if (/^\s*trap\b[^\n]*\bexit\s+0/m.test(code)) out.push(`${rel}: \`trap … exit 0\` 이 있다 — 가드가 실패해도 종료 코드를 0 으로 덮어쓴다(395)`);
+  // 395: 가드 호출이 **함수 몸 안**에만 있으면 그 함수를 부르지 않는 한 돌지 않는다(리뷰가 심은 변이).
+  //      이 훅의 실행 줄은 모두 맨 왼쪽 열이거나 for/if 블록 안이므로, **중괄호 함수 정의 안**만 본다.
+  const funcSpans = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!/^\s*[A-Za-z_][\w-]*\s*\(\)\s*\{/.test(lines[i])) continue;
+    let depth = 0;
+    let j = i;
+    for (; j < lines.length; j += 1) {
+      depth += (lines[j].match(/\{/g) || []).length;
+      depth -= (lines[j].match(/\}/g) || []).length;
+      if (depth <= 0) break;
+    }
+    funcSpans.push([i, j]);
+    const name = lines[i].trim().split(/\s*\(/)[0];
+    const calledOutside = lines.some((l, k) => (k < i || k > j) && new RegExp(`(^|[;&|\\s])${name}\\b`).test(l));
+    const guardInside = lines.slice(i, j + 1).some(l => guards.some(g => l.includes(g)));
+    if (guardInside && !calledOutside) out.push(`${rel}: 가드 호출이 함수 \`${name}\` 안에만 있고 **그 함수를 부르는 곳이 없다** — 훅이 가드를 돌리지 않는다(395)`);
   }
   return out;
 }

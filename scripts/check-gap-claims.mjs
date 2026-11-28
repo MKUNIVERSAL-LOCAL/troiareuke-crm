@@ -20,6 +20,10 @@
  *   ⑥ "서버 자동 테스트 0건" 류 — 테스트 파일이 있는데 0건이라고 적지 않는다
  *      (정확한 개수는 러너가 세는 수를 쓴다 — 이 검사는 **0 과 0 아님**만 본다)
  *   ⑦ 우선순위 요약(8절)의 항목 코드 — 표에 실재한다(행을 지우거나 이름을 바꾼 뒤 요약만 남으면 유령 계획이다)
+ *   ⑨ **"✅ 가 아닌 줄은 N개" 주장 ↔ 표에서 센 수**(395, 388~392 리뷰 H-1) — 388 이 오너 승인
+ *      대기열 머리에 "네 개" 라고 적었는데 실제는 **22개**였다(`[A-D]-` 접두만 세고 R·P·M·Q 행을
+ *      빼먹었다. 넷은 그 부분집합이다). 같은 파일의 지난 절은 "23개" 라고 적고 있어 자기 모순이기도
+ *      했다. 오너가 월요일에 결정하려고 여는 **첫 문단의 수**이므로 기계가 센다.
  *   ⑧ **✅ 행의 완료 기준은 확인 가능한 것을 가리킨다**(343, 344 에서 '—' 면제 제거) — 스펙 파일 이름·
  *      `lib-units`·npm 명령 중 하나가 있어야 한다. "스펙"·"E2E" 라고만 적힌 칸이나 **비운 칸**은 ✅ 가
  *      맞는지 되짚을 길이 없다(처음 돌렸을 때 15행, 비운 칸 3행은 344 에서 드러났다).
@@ -91,7 +95,7 @@ function verifiable(done, specExists) {
   return false;
 }
 
-function checkGap({ gap, roadmap, pkg, hasServerTests, specExists, scriptExists, fileExists }) {
+function checkGap({ gap, roadmap, pkg, hasServerTests, specExists, scriptExists, fileExists, claimDocs = [] }) {
   const problems = [];
   const tables = tablesOf(gap);
   const codes = new Set();
@@ -157,6 +161,29 @@ function checkGap({ gap, roadmap, pkg, hasServerTests, specExists, scriptExists,
     }
   }
 
+  // ⑨ "✅ 가 아닌 줄은 N개" 주장 ↔ 표에서 센 수 (395, 388~392 리뷰 H-1)
+  {
+    let notDone = 0;
+    for (const table of tables) {
+      const iStatus = table.header.indexOf('상태');
+      if (iStatus < 0) continue;
+      for (const { cells: row } of table.rows) {
+        if (row.length !== table.header.length) continue;
+        if (!row[iStatus].startsWith('✅')) notDone += 1;
+      }
+    }
+    // 395: **한글 수사**도 읽는다 — 388 이 적은 모양이 "네 개" 였다. 숫자만 보면 그 자리를 못 잡는다.
+    const HANGUL_NUM = { 한: 1, 두: 2, 세: 3, 네: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9, 열: 10 };
+    for (const { rel, text } of claimDocs) {
+      for (const m of text.matchAll(/✅\s*(?:가\s*)?아닌\s*(?:줄|행)은?\s*\*{0,2}(\d+|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*\*{0,2}\s*(?:개|줄|행)/g)) {
+        const before = text.slice(Math.max(0, m.index - 30), m.index);
+        if (/당시|그때/.test(before)) continue; // 과거로 밝힌 자리는 그때의 사실이다
+        const claimed = /^\d+$/.test(m[1]) ? Number(m[1]) : HANGUL_NUM[m[1]];
+        if (claimed !== notDone) problems.push(`${rel}: 적힌 "${m[0].trim()}" 가 실측과 다르다 — ${GAP} 의 표에서 ✅ 가 아닌 줄은 **${notDone}개**다(395)`);
+      }
+    }
+  }
+
   // ⑥ 는 **표 밖의 글**(머리말·0절)만 본다 — 표의 항목 이름 "서버 테스트 0건·단위 프레임워크 없음" 은
   //    그 갭이 처음 무엇이었는지를 적은 **이름**이지 지금 상태 주장이 아니다(처음 짰을 때 그것을 잡았다).
   const prose = gap.split(/\r?\n/).filter(l => !l.trim().startsWith('|')).join('\n');
@@ -185,9 +212,12 @@ function checkGap({ gap, roadmap, pkg, hasServerTests, specExists, scriptExists,
 function liveInputs() {
   const pkg = JSON.parse(read('package.json'));
   const serverTests = fs.readdirSync(path.join(ROOT, 'server', 'src')).filter(f => f.endsWith('.test.js'));
+  // 395: ⑨ 가 보는 '지금 상태' 문서들 — 오너가 결정하려고 여는 자리다
+  const CLAIM_DOCS = ['docs/OWNER-APPROVAL-QUEUE.md', 'docs/NEXT-ACTION.md', 'docs/MASTER-DEVELOPMENT-STATUS.md', ...fs.readdirSync(path.join(ROOT, 'docs')).filter(f => /^OWNER-BRIEFING-.*\.md$/.test(f)).sort().slice(-1).map(f => `docs/${f}`)];
   return {
     gap: read(GAP),
     roadmap: read(ROADMAP),
+    claimDocs: CLAIM_DOCS.filter(r => exists(r)).map(rel => ({ rel, text: read(rel) })),
     pkg,
     hasServerTests: serverTests.some(f => /\btest\(/.test(read(path.join('server', 'src', f)))),
     specExists: name => fs.existsSync(path.join(ROOT, 'e2e', name)),
@@ -236,6 +266,19 @@ function selftest() {
   const withFakeCmd = sub(base.gap, /^\| P-4 .*\|\s*$/m, m => m.replace(/\|\s*$/, '· 완료 기준은 npm run check:nope |'));
   bite('없는 npm 명령', { gap: withFakeCmd }, /npm run check:nope` 가 package.json 에 없다/);
   bite('없는 스펙 파일', { gap: sub(base.gap, 'month-view 스펙', 'month-view-gone.spec.ts 스펙') }, /month-view-gone\.spec\.ts` 가 e2e 에 없다/);
+  // 395(388~392 리뷰 H-1): "✅ 가 아닌 줄은 N개" 주장을 표에서 센 수와 대조
+  bite('✅ 아닌 줄 수가 틀렸다', { claimDocs: [{ rel: 'q.md', text: '✅ 가 아닌 줄은 **4개**다' }] }, /✅ 가 아닌 줄은 \*\*\d+개\*\*다/);
+  // 395 고침: 덫이 **스스로 세지 않는다** — 가드의 신고 문구에서 그 수를 읽어 되먹인다
+  //      (처음엔 덫 안에서 따로 세었고 가드와 셈법이 달라 실패했다).
+  ok('맞는 수는 조용하다', (() => {
+    const msg = with_({ claimDocs: [{ rel: 'q.md', text: '✅ 가 아닌 줄은 **1개**다' }] }).find(p => /실측과 다르다/.test(p));
+    const real = Number((/\*\*(\d+)개\*\*다/.exec(msg || '') || [])[1]);
+    if (!real) return false;
+    return with_({ claimDocs: [{ rel: 'q.md', text: `✅ 가 아닌 줄은 **${real}개**다` }] }).length === with_({ claimDocs: [] }).length;
+  })());
+  ok('당시로 밝힌 과거 수는 면제', with_({ claimDocs: [{ rel: 'q.md', text: '11-26 당시 ✅ 아닌 행 23개' }] }).length === with_({ claimDocs: [] }).length);
+  bite('한글 수사로 적은 수도 읽는다', { claimDocs: [{ rel: 'q.md', text: '✅ 가 아닌 줄은 **네 개**다' }] }, /실측과 다르다/);
+  bite('줄/행 표기와 굵게도 읽는다', { claimDocs: [{ rel: 'q.md', text: '✅ 아닌 행은 7줄' }] }, /실측과 다르다/);
   // 서버 테스트 0건 주장
   bite('서버 테스트 0건 주장', { gap: sub(base.gap, /서버 자동 테스트는 node 내장 러너 \*\*\d+건\*\*/, '서버 자동 테스트 0건') }, /사실이 아니다/);
   ok('표의 항목 이름 속 0건 은 잡지 않는다', !with_({}).some(p => /0건/.test(p)));
