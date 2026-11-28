@@ -3012,10 +3012,20 @@ function serverTestClaims(text, rel) {
     for (const p of hookProblems(hookPath, text, guards)) problems.push(p);
     // 389: 훅은 `core.hooksPath` 가 가리켜야 돈다 — 새 클론은 비어 있어 **처음부터 안 돈다**.
     //      문서 넷이 "푸시가 막힌다" 고 단정하므로 그 전제도 본다(읽기만 한다 — 바꾸지 않는다).
-    const hp = spawnSync('git', ['config', '--get', 'core.hooksPath'], { cwd: ROOT, encoding: 'utf8' });
-    const hooksPath = String(hp.stdout || '').trim();
-    if (hp.status !== 0 && hp.status !== 1) console.log('[check-docs-claims] ㉓ `git config core.hooksPath` 를 읽을 수 없습니다 — 훅 활성 여부는 대조하지 않았습니다');
-    else if (hooksPath !== '.githooks') problems.push(`core.hooksPath 가 "${hooksPath || '(비어 있음)'}" 이다 — 그러면 이 저장소의 훅(코어 잠금 pre-commit·기록 관문 pre-push)이 **하나도 돌지 않는다**. \`git config core.hooksPath .githooks\`(docs/CORE-LOCK.md 최초 설정) (389)`);
+    // 391 고침: 이 확인은 **개발자 PC 의 훅 배선**에 관한 것이다. CI 러너는 새 클론이라 값이 비어
+    //      있고 **CI 에서는 훅이 필요 없다**(머지 관문이 곧 CI 다). 389 는 그 자리를 "기록 문제"로
+    //      신고해 `0c109fb` 의 client-ci 를 빨갛게 만들었다 — 내가 만든 검사가 관문을 멈춘 것이다.
+    //      CI·`.git` 없는 환경에서는 **건너뛴 사실을 찍고** 넘어간다(⑮·㉖ 와 같은 규약).
+    const onCi = Boolean(process.env.CI);
+    const hasGit = fs.existsSync(path.join(ROOT, '.git'));
+    if (onCi || !hasGit) {
+      console.log(`[check-docs-claims] ㉓ 건너뜀 — ${onCi ? 'CI 러너' : 'git 없는 사본'}에서는 훅 배선을 보지 않습니다(개발자 PC 전용 확인)`);
+    } else {
+      const hp = spawnSync('git', ['config', '--get', 'core.hooksPath'], { cwd: ROOT, encoding: 'utf8' });
+      const hooksPath = String(hp.stdout || '').trim();
+      if (hp.status !== 0 && hp.status !== 1) console.log('[check-docs-claims] ㉓ `git config core.hooksPath` 를 읽을 수 없습니다 — 훅 활성 여부는 대조하지 않았습니다');
+      else if (hooksPath !== '.githooks') problems.push(`core.hooksPath 가 "${hooksPath || '(비어 있음)'}" 이다 — 그러면 이 PC 에서 이 저장소의 훅(코어 잠금 pre-commit·기록 관문 pre-push)이 **하나도 돌지 않는다**. \`git config core.hooksPath .githooks\`(docs/CORE-LOCK.md 최초 설정) (389·391)`);
+    }
   } else if (hookThere) {
     problems.push(`${hookPath} 가 있는데 **지금 상태 문서 어디에도 적혀 있지 않다** — 아무도 모르는 장치는 다음 세션이 지운다(386)`);
   }
