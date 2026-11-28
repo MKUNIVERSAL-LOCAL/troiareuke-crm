@@ -243,8 +243,13 @@ const MODAL_COUNT_PAIR = /\*{0,2}(\d+)\*{0,2}개 중 (?:게이트가 여는 것 
 //      조사 목록에서 **가·와·로 는 뺀다** — `창` 은 자음으로 끝나므로 그 셋은 붙지 않고(이·과·으로
 //      가 붙는다), 넣어 두면 `창가`(창문 옆)·`창와`·`창로` 가 주제어로 읽힌다. 실제로 첫 판에서
 //      **내 덫이 창가를 잡았다** — 목록을 먼저 쓰고 재니 그 자리가 드러났다.
-const MODAL_PARTICLE = '을|이|은|는|에서|에|과|도|들|만|까지|의|으로|부터|마다|보다|처럼|조차|밖에';
-const MODAL_TOPIC = new RegExp(`(?<![가-힣])창(?:${MODAL_PARTICLE})?(?![가-힣])|모달|modal-a11y`, 'g');
+// 390(384~387 리뷰 M-6): 384 는 **조사 하나**만 봤다 — `창에서는`·`창들이`·`창에도`·`창으로만`·
+//      `창까지도`·`창마다의`·`창과의`·`창에서만` 처럼 **겹친 조사**가 조용히 주제 밖이었다
+//      (리뷰가 열두 모양을 재 보였다). `+` 로 겹침을 허용하고 `뿐·이나·라도` 를 더한다 —
+//      복합어 열아홉(창고·창구·창가·창문·창업·창작·창립·창출·창틀·창원·창조·창살·창단·창간·
+//      창의성·창의적·창호·창포·창녕)은 둘째 음절이 목록 밖이라 그대로 떨어진다(표로 확인).
+const MODAL_PARTICLE = '을|이|은|는|에서|에|과|도|들|만|까지|의|으로|부터|마다|보다|처럼|조차|밖에|뿐|이나|라도';
+const MODAL_TOPIC = new RegExp(`(?<![가-힣])창(?:(?:${MODAL_PARTICLE})+)?(?![가-힣])|모달|modal-a11y`, 'g');
 const OTHER_TOPIC = /키보드|대비|초점|keyboard|contrast|focus/g;
 /** 표 행이면 그 수가 든 칸의 끝(다음 `|`), 아니면 줄 끝 */
 function cellEnd(text, at) {
@@ -953,10 +958,10 @@ function selftest() {
       trap('펜스 안의 예시 행은 세지 않는다', missingGuardRows(['## 5. 품질 장치', '', '```', '| `npm run check:a` | 예시 | client-ci |', '```', '', '## 6. 끝'].join('\n'), gateSrcFake, pkgA).includes('check:a'));
       // 384(378~380 리뷰 M-1): 조사가 붙은 `창` 도 주제어다 — 378 의 단독 토큰은 이것들을
       //      조용히 주제 밖으로 보냈다. 복합어는 여전히 떨어진다.
-      for (const w of ['창을', '창이', '창은', '창에서', '창들', '창의', '창과', '창까지']) {
+      for (const w of ['창을', '창이', '창은', '창에서', '창들', '창의', '창과', '창까지', '창에서는', '창들이', '창들을', '창에도', '창이나', '창뿐', '창으로만', '창까지도', '창이라도', '창마다의', '창과의', '창에서만']) {
         trap(`조사가 붙은 ${w} 도 주제어다`, new RegExp(MODAL_TOPIC.source).test(`어드민 ${w} 자리는`));
       }
-      for (const w of ['창고', '창구', '창가', '창문', '창업', '창작', '창립', '창출', '창틀', '창원', '창조', '창살', '창단', '창간', '창의성', '창의적']) {
+      for (const w of ['창고', '창구', '창가', '창문', '창업', '창작', '창립', '창출', '창틀', '창원', '창조', '창살', '창단', '창간', '창의성', '창의적', '창호', '창포', '창녕']) {
         trap(`복합어 ${w} 는 주제어가 아니다`, !new RegExp(MODAL_TOPIC.source).test(`${w} 자리는`));
       }
       // 383(열한 번째 조용한 자리): 누계 표기는 괄호 안에 **설명이 이어진다** — 닫는 괄호를
@@ -1057,6 +1062,18 @@ function selftest() {
       trap('job 의 if 에 줄 끝 주석', !enabledWorkflowText(['jobs:', '  build:', '    if: false # 잠시', '    steps:', '      - run: npm run check:a'].join('\n')).includes('check:a'));
       trap('run 본문의 \'if: false\' 글자는 조건이 아니다', enabledWorkflowText(['jobs:', '  build:', '    steps:', '      - run: |', '          echo "if: false"', '          npm run check:a'].join('\n')).includes('check:a'));
       trap('평범한 조건은 살려 둔다(주석까지)', enabledWorkflowText(wfJob('        if: failure() # 실패 때만')).includes('check:a'));
+      // 390(384~387 리뷰 M-1): **깃허브 기본 들여쓰기**(`steps:` 와 같은 열의 `- run:`)와
+      //      **따옴표 친 job 이름**에서 한 단계의 `if: false` 가 job 전체를 끈 것으로 읽혔다.
+      const flat = ['jobs:', '  build:', '    steps:', '    - run: npm run check:a', '      if: false', '    - run: npm run check:b'].join('\n');
+      trap('기본 들여쓰기에서 끈 단계만 꺼진다', !enabledWorkflowText(flat).includes('check:a') && enabledWorkflowText(flat).includes('check:b'));
+      const quotedJob = ['jobs:', '  "build":', '    steps:', '      - run: npm run check:a', '        if: false', '      - run: npm run check:b'].join('\n');
+      trap('따옴표 친 job 이름도 job 이다', !enabledWorkflowText(quotedJob).includes('check:a') && enabledWorkflowText(quotedJob).includes('check:b'));
+      trap('따옴표 친 job 을 끄면 그 단계 전부가 꺼진다', !enabledWorkflowText(['jobs:', '  "build":', '    if: false', '    steps:', '      - run: npm run check:a'].join('\n')).includes('check:a'));
+      // 390(리뷰 M-2): 단계의 **표시 이름**에 가드 이름이 있어도 그것은 도는 것이 아니다.
+      const named = ['jobs:', '  build:', '    steps:', '      - name: 기록 검증(npm run check:a)', '        run: npm run check:b'].join('\n');
+      trap('단계 표시 이름은 도는 것이 아니다', !enabledWorkflowText(named).includes('check:a'));
+      trap('같은 단계의 run 은 그대로 본다', enabledWorkflowText(named).includes('check:b'));
+      trap('플로우 매핑의 name 토막도 뺀다', !enabledWorkflowText(['jobs:', '  build:', '    steps:', '      - { name: npm run check:a, run: npm run check:b }'].join('\n')).includes('check:a'));
       const gRow = gRowFixture;
       trap('적었는데 안 돌면 잡는다', gateCellProblems([gRow('check:a', 'client-ci · 묶음 게이트', { ci: false, relAll: false, relChecks: false, gate: true })]).some(p => /실물에 없다/.test(p)));
       trap('도는데 안 적었으면 잡는다', gateCellProblems([gRow('check:a', '묶음 게이트', { ci: true, relAll: false, relChecks: false, gate: true })]).some(p => /적혀 있지 않다/.test(p)));
@@ -2145,11 +2162,23 @@ function blockIsOff(lines) {
   return false;
 }
 /** 한 job 블록에서 **실행되는 단계들의 줄**만 (386) */
+/**
+ * 단계의 **표시 이름**은 도는 것이 아니다 (390, 384~387 리뷰 M-2)
+ *
+ * `- name: 기록 검증(npm run check:docs)` 처럼 사람이 읽는 이름에 가드 이름이 들어 있으면
+ * 386 의 판은 그것을 "돈다" 로 읽었다(H-1 이 닫은 경로 필터 누출의 형제다). 지금 이 저장소의
+ * 단계 이름은 전부 한국어 산문이라 피해는 없었다. `name:` 줄과 플로우 매핑의 `name:` 토막을 뺀다.
+ */
+function dropStepNames(lines) {
+  return lines
+    .filter(l => !/^\s*-?\s*name\s*:/.test(l))
+    .map(l => l.replace(/([,{])\s*name\s*:[^,}]*/g, '$1'));
+}
 function enabledStepLines(block) {
   const out = [];
   let step = null;
   const flush = () => {
-    if (step !== null && !blockIsOff(step.lines)) out.push(...step.lines);
+    if (step !== null && !blockIsOff(step.lines)) out.push(...dropStepNames(step.lines));
     step = null;
   };
   for (const line of block) {
@@ -2174,7 +2203,12 @@ function enabledStepLines(block) {
  * 작동한 적이 없다**. 이제 **단계의 줄만** 모은다: 경로 필터·환경 변수·job 이름에 가드 이름이
  * 적혀 있어도 그것은 "도는 것" 이 아니다.
  *
- * job 이름 줄은 줄 끝 주석을 허용하고(`build: # 주 작업`) 들여쓰기는 두 칸이든 네 칸이든 본다.
+ * job 이름 줄은 줄 끝 주석을 허용하고(`build: # 주 작업`) 들여쓰기는 두 칸이든 네 칸이든,
+ * 따옴표를 쳤든(`"build":`) 본다(390, 384~387 리뷰 M-1).
+ *
+ * **한계**(390, 리뷰 L-8): 재사용 워크플로 job(`uses:` 만 있는 job)과 플로우 시퀀스
+ * `steps: [ … ]` 는 **단계 0개**로 읽는다 — 그 모양을 쓰면 ㉒ 는 "적었는데 실물에 없다" 쪽으로
+ * 요란하게 틀리므로 조용히 통과하지는 않는다. 이 저장소는 두 모양을 쓰지 않는다.
  * 입력에 `jobs:` 가 없으면 **빈 글**이다 — 도는 단계가 없다는 뜻이고, 호출부의 바닥이 그것을 신고한다.
  */
 function enabledWorkflowText(yaml) {
@@ -2185,7 +2219,10 @@ function enabledWorkflowText(yaml) {
   const out = [];
   while (i < lines.length) {
     if (/^\S/.test(lines[i])) break; // jobs 블록이 끝났다
-    const jm = /^(\s+)[A-Za-z_][\w-]*\s*:\s*(?:#.*)?$/.exec(lines[i]);
+    // 390(384~387 리뷰 M-1): 따옴표 친 이름(`"build":`)·숫자로 시작하는 이름도 job 이다.
+    //      못 읽으면 `steps:` 줄이 job 이름으로 잡혀 **단계 전체가 job 자신의 열**로 들어가고,
+    //      한 단계의 `if: false` 가 job 을 끈 것으로 읽힌다(382 가 겪은 그 메커니즘).
+    const jm = /^(\s+)["\']?[A-Za-z_0-9][\w-]*["\']?\s*:\s*(?:#.*)?$/.exec(lines[i]);
     if (!jm) { i += 1; continue; }
     const jobIndent = jm[1].length;
     i += 1;
@@ -2203,6 +2240,10 @@ function enabledWorkflowText(yaml) {
     for (let k = 0; k < block.length; k += 1) {
       if (block[k].search(/\S/) !== keyIndent) continue;
       if (/^\s*steps\s*:/.test(block[k])) continue;
+      // 390(리뷰 M-1): **단계 줄은 job 자신의 열이 아니다** — 들여쓰기가 같아도(깃허브 기본
+      //      모양에서 `steps:` 와 같은 열의 `- run:`) 단계는 단계다. 이 한 줄이 job 이름을
+      //      잘못 읽은 경우에도 "한 단계가 job 전체를 끈다" 를 막는다.
+      if (/^\s*-\s/.test(block[k])) continue;
       jobOwn.push(block[k]);
       for (let j = k + 1; j < block.length; j += 1) {
         const d = block[j].search(/\S/);
@@ -2871,10 +2912,13 @@ function serverTestClaims(text, rel) {
   for (const rel of CURRENT_DOCS) {
     if (!fs.existsSync(path.join(ROOT, rel))) continue;
     const text = hiddenBlanked(read(rel));
-    for (const m of text.matchAll(/재검증(?: 기록)? \*{0,2}(?:\d{3,4}~)?(\d{3,4})차\*{0,2}(?:까지)?/g)) {
+    // 390(384~387 리뷰 L-4): `388차 재검증(387)` 처럼 **수가 앞**에 오는 모양과 `226~388차` 의
+    //      **시작 수**는 보지 않았다. 두 모양을 함께 읽고, 범위면 끝 수만 실측과 겨룬다.
+    for (const m of text.matchAll(/재검증(?: 기록)? \*{0,2}(?:\d{3,4}~)?(\d{3,4})차\*{0,2}(?:까지)?|\*{0,2}(\d{3,4})차\*{0,2} 재검증/g)) {
       if (markedPast(text, m.index, m[0].length)) continue;
       claims387 += 1;
-      if (live387 !== null && Number(m[1]) !== live387) problems.push(`${rel}: 적힌 "${m[0]}" 가 낡았다 — 로드맵의 가장 새 재검증 차수는 ${live387}차다(387)`);
+      const claimed = Number(m[1] ?? m[2]);
+      if (live387 !== null && claimed !== live387) problems.push(`${rel}: 적힌 "${m[0]}" 가 낡았다 — 로드맵의 가장 새 재검증 차수는 ${live387}차다(387)`);
     }
   }
   console.log(`[check-docs-claims] ㉕ 재검증 차수 주장 ${claims387}개 대조(지금 ${live387 === null ? '(없음)' : live387 + '차'})`);

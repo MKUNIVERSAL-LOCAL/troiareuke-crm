@@ -69,6 +69,13 @@ const baseArg = baseAt >= 0 ? argv[baseAt + 1] : null;
 const outAt = argv.indexOf('--out');
 const outDir = path.resolve(ROOT, outAt >= 0 && argv[outAt + 1] ? argv[outAt + 1] : '.gate');
 
+// 390(384~387 리뷰 L-3): 385 는 **숫자 아닌 라벨**을 거절했지만 **라벨을 아예 안 주면**
+//      여전히 날짜 이름으로 간다 — 380 사고의 실제 원인이 그것이었다(전체 실행이 날짜 로그로
+//      가고 `gate380.log` 는 `--no-smoke` 실행이 됐다). `npm run gate:light` 가 라벨 없이
+//      부르므로 거절하지는 않고, **어느 파일에 적히는지 눈에 띄게 알린다**.
+if (!argv.some(a => /^\d+$/.test(a))) {
+  process.stdout.write(`⚠ 묶음 번호를 주지 않았습니다 — 로그가 .gate/gate${label}.log(날짜 이름)로 갑니다. 기록에는 이 파일 이름을 적으세요(390).\n`);
+}
 fs.mkdirSync(outDir, { recursive: true });
 const logPath = path.join(outDir, `gate${label}.log`);
 const flagPath = path.join(outDir, `gate${label}.flags`);
