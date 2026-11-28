@@ -989,10 +989,42 @@ function selftest() {
       trap('if: failure() 같은 평범한 조건은 살려 둔다', enabledWorkflowText(wfOn + '\n        if: failure()').includes('check:a'));
       trap('여러 줄 run 블록을 자르지 않는다', enabledWorkflowText(['jobs:', '  build:', '    steps:', '      - name: 가', '        run: |', '          npm run check:a', '      - run: npm run check:b'].join('\n')).includes('check:a'));
       trap('옆 단계를 함께 지우지 않는다', enabledWorkflowText(['jobs:', '  build:', '    steps:', '      - name: 가', '        run: npm run check:a', '        if: false', '      - run: npm run check:b'].join('\n')).includes('check:b'));
+      // 389(384~387 리뷰 M-4): 부분의 합이 전체와 같아야 한다 — 네 건이 사라진 글이 있었다.
+      trap('합이 맞으면 조용하다', reviewSumProblems('s.md', '**381~383 분**(HIGH 2·MED 5·LOW 7)은 386(HIGH 2·MED 3·LOW 6)·387(MED 2·LOW 1)에서 반영했다').length === 0);
+      trap('MED 가 모자라면 잡는다', reviewSumProblems('s.md', '**381~383 분**(HIGH 2·MED 5·LOW 7)은 386(HIGH 2·MED 2·LOW 6)·387(MED 2·LOW 1)에서 반영했다').some(p => /MED/.test(p)));
+      trap('LOW 가 모자라면 잡는다', reviewSumProblems('s.md', '**381~383 분**(HIGH 2·MED 5·LOW 7)은 386(HIGH 2·MED 3·LOW 3)·387(MED 2·LOW 1)에서 반영했다').some(p => /LOW/.test(p)));
+      trap('부분이 없으면 보지 않는다', reviewSumProblems('s.md', '**381~383 분**(HIGH 2·MED 5·LOW 7)은 다음 묶음에서 반영한다').length === 0);
+      trap('HIGH 를 적지 않은 부분도 더한다', reviewSumProblems('s.md', '**381~383 분**(HIGH 0·MED 4·LOW 2)은 386(MED 2·LOW 1)·387(MED 2·LOW 1)에서').length === 0);
+      trap('한 등급만 적은 부분도 더한다', reviewSumProblems('s.md', '**378~380 분**(HIGH 1·MED 5·LOW 11)은 382(HIGH 1·MED 3·LOW 3)·384(MED 2·LOW 3)·385(LOW 5)에서').length === 0);
+      trap('수가 없는 괄호는 부분이 아니다', reviewSumProblems('s.md', '**381~383 분**(HIGH 2·MED 5·LOW 7)은 386(가드)·387(기록)에서').length === 0);
+      trap('아직 닫지 않은 몫도 더한다', reviewSumProblems('s.md', '**384~387 분**(HIGH 3·MED 6·LOW 8)은 389(HIGH 3·MED 3·LOW 2)에서 반영했고 **남은 MED 3·LOW 6 은 390 에서 닫는다**').length === 0);
+      trap('남은 몫까지 더해도 모자라면 잡는다', reviewSumProblems('s.md', '**384~387 분**(HIGH 3·MED 6·LOW 8)은 389(HIGH 3·MED 3·LOW 2)에서 반영했고 **남은 MED 1·LOW 6 은 390 에서 닫는다**').some(p => /MED/.test(p)));
+      // 389: 리뷰 기록은 결함을 **인용**한다 — 인용 안의 수는 주장이 아니다.
+      trap('백틱 안의 수는 인용이다', reflectBatchProblems('r.md', '잡힌 것은 `미반영 — **383**` 꼴뿐이었다', 383).length === 0);
+      trap('따옴표 안의 수도 인용이다', reflectBatchProblems('r.md', '실제 글("남은 10가지는 **383** 에서 닫는다")에는 그 낱말이 없다', 383).length === 0);
+      trap('인용 밖의 같은 모양은 그대로 잡는다', reflectBatchProblems('r.md', '| L-1 | 가 | 미반영 — **383** |', 383).length === 1);
+      // 389(384~387 리뷰 H-3): 훅은 **코드로** 막아야 한다 — 주석은 막는 것이 아니다.
+      const hookOk = ['#!/usr/bin/env bash', '# 설명', 'if [ "$SKIP" = "1" ]; then', '  exit 0', 'fi', 'out=$(node scripts/check-a.mjs) || exit 1', 'exit 0'].join('\n');
+      trap('도는 훅은 조용하다', hookProblems('h', hookOk, ['check-a']).length === 0);
+      trap('이름이 주석에만 있으면 잡는다', hookProblems('h', ['#!/usr/bin/env bash', '# node scripts/check-a.mjs 를 돌린다', 'exit 1'].join('\n'), ['check-a']).some(p => /코드에서/.test(p)));
+      trap('exit 1 이 주석에만 있으면 잡는다', hookProblems('h', ['node scripts/check-a.mjs', '# 실패하면 exit 1 한다'].join('\n'), ['check-a']).some(p => /코드에/.test(p)));
+      trap('가드 앞의 조건 없는 exit 0 을 잡는다', hookProblems('h', ['#!/usr/bin/env bash', 'exit 0', 'out=$(node scripts/check-a.mjs) || exit 1'].join('\n'), ['check-a']).some(p => /조건 없이/.test(p)));
+      trap('조건 안의 exit 0 은 정상이다', hookProblems('h', hookOk, ['check-a']).length === 0 && hookOk.includes('  exit 0'));
+      trap('본문을 비우고 주석만 남기면 세 건 다 잡는다', hookProblems('h', ['#!/usr/bin/env bash', '# node scripts/check-a.mjs · exit 1 설명', 'exit 0'].join('\n'), ['check-a']).length >= 2);
       // 387(381~383 리뷰 M-5): 반영 칸이 **끝난 묶음**을 "앞으로 닫을 묶음" 으로 가리키면 잡는다.
       trap('미반영이 끝난 묶음을 가리키면 잡는다', reflectBatchProblems('r.md', '| L-1 | 가 | 미반영 — **383** |', 383).length === 1);
       trap('미반영이 앞으로 올 묶음을 가리키면 조용하다', reflectBatchProblems('r.md', '| L-1 | 가 | 미반영 — **384** |', 383).length === 0);
-      trap('머리말의 "미반영 N가지는 383·384 에서" 도 잡는다', reflectBatchProblems('r.md', '**미반영 10가지는 383·384 에서**', 383).length === 1);
+      // 389(384~387 리뷰 H-2): **실제로 383 이 남긴 문장**을 지그로 쓴다 — 387 의 지그는 굵게가
+      //      문장 전체를 감싼, 이 저장소에 없는 표기여서 통과했고 진짜 모양은 통과했다.
+      trap('남은 N가지는 383·384 에서 닫는다 를 잡는다', reflectBatchProblems('r.md', '남은 10가지는 **383·384** 에서 닫는다', 383).length === 1);
+      trap('굵게가 문장을 감싼 표기도 잡는다', reflectBatchProblems('r.md', '**미반영 10가지는 383·384 에서**', 383).length === 1);
+      trap('앞으로 올 번호는 조용하다', reflectBatchProblems('r.md', '남은 10가지는 **384·385** 에서 닫는다', 383).length === 0);
+      trap('아직·예정·다음 묶음도 본다', reflectBatchProblems('r.md', '아직 **383** 에서 닫지 않았다', 383).length === 1 && reflectBatchProblems('r.md', '다음 묶음 **382** 에서', 383).length === 1);
+      trap('방향 표지가 없는 평범한 글은 보지 않는다', reflectBatchProblems('r.md', '남은 격차는 기기별 기록이다(382 에서 적었다)', 383).length === 0);
+      trap('닫는 뜻이 없는 산문은 보지 않는다', reflectBatchProblems('r.md', '남은 1개는 사유를 적음 — 289 신설, 322~325 에서 흉내 서버 빌드로 덮었다', 383).length === 0);
+      trap('범위는 묶음 하나가 아니다', reflectBatchProblems('r.md', '남은 것은 322~325 에서 반영했다', 383).length === 0);
+      trap('미반영 칸은 닫는 뜻이 없어도 본다', reflectBatchProblems('r.md', '| L-1 | 가 | 미반영 — **383** |', 383).length === 1);
+      trap('주장을 세어 돌려준다', (() => { const seen = new Set(); reflectBatchProblems('r.md', '남은 10가지는 **384·385** 에서 닫는다', 383, seen); return seen.size === 2; })());
       trap('반영된 칸은 보지 않는다', reflectBatchProblems('r.md', '| L-1 | 가 | **382** — 고쳤다 |', 383).length === 0);
       trap('번호가 없는 칸은 보지 않는다', reflectBatchProblems('r.md', '| L-1 | 가 | 미반영 |', 383).length === 0);
       trap('두 자리 수는 번호로 읽지 않는다', reflectBatchProblems('r.md', '| L-1 | 가 | 미반영 — **25**자리 |', 383).length === 0);
@@ -1893,6 +1925,87 @@ function trapFloorProblems(no, line, pairs) {
  *     않는다(들여쓰기가 더 깊은 줄은 그 단계의 몸이다).
  */
 /**
+ * ㉗ **리뷰 반영 수의 합**(389, 384~387 리뷰 M-4)
+ *
+ * 왜: `381~383 분(HIGH 2·MED 5·LOW 7)은 386(HIGH 2·MED 2·LOW 3)·387(MED 2·LOW 1)에서` 라고
+ * 적혀 있었는데 MED 는 2+2=4≠5, LOW 는 3+1=4≠7 이었다 — **네 건이 어디에도 없는 글**이다
+ * (실제로는 386 이 MED 3·LOW 6 을 반영했다). 선언한 전체와 묶음별 부분의 **합이 같은지**는
+ * 산수이므로 기계가 본다. 부분이 하나도 없으면(아직 안 적었으면) 보지 않는다.
+ */
+function reviewSumProblems(rel, text) {
+  const out = [];
+  const TOTAL = /\*{0,2}(\d{3,4})~(\d{3,4}) 분\*{0,2}\(\s*HIGH (\d+)[·,]\s*MED (\d+)[·,]\s*LOW (\d+)\s*\)/g;
+  // 389 고침: 부분은 **한 등급만** 적을 수도 있다(`385(LOW 5)`) — MED 를 요구하니 그 부분을
+  //      못 읽어 합이 모자라 보였다(거짓 경보 하나를 내가 만들었다. 재며 알았다).
+  const PART = /(\d{3,4})\(\s*(?:HIGH (\d+)\s*[·,]?\s*)?(?:MED (\d+)\s*[·,]?\s*)?(?:LOW (\d+)\s*)?\)/g;
+  // 389 고침: 창을 **다음 선언 앞까지**(최대 160자)로 좁힌다. 400자로 두니 뒤 선언의 괄호 수를
+  //      끌어와 거짓 경보 21건이 났다 — 세션 시작 문서는 이런 선언을 스물두 개 들고 있다.
+  const starts = [...text.matchAll(TOTAL)].map(x => x.index);
+  for (const m of text.matchAll(TOTAL)) {
+    const next = starts.find(i => i > m.index);
+    const stop = Math.min(next === undefined ? text.length : next, m.index + m[0].length + 160);
+    const window = text.slice(m.index + m[0].length, stop);
+    const parts = [...window.matchAll(PART)];
+    if (parts.length === 0) continue;
+    const sum = { HIGH: 0, MED: 0, LOW: 0 };
+    let any = false;
+    for (const p of parts) {
+      if (!p[2] && !p[3] && !p[4]) continue; // 수가 없는 괄호는 부분이 아니다
+      any = true;
+      sum.HIGH += Number(p[2] || 0);
+      sum.MED += Number(p[3] || 0);
+      sum.LOW += Number(p[4] || 0);
+    }
+    if (!any) continue;
+    // 389 고침: **아직 닫지 않은 몫**도 더한다 — "남은 MED 3·LOW 6 은 390 에서 닫는다" 가
+    //      그 글의 뜻이고, 그러지 않으면 반영이 진행 중인 리뷰를 "합이 모자라다" 고 말한다.
+    const rest = /남은 (?:HIGH (\d+)[·,]\s*)?(?:MED (\d+)[·,]\s*)?(?:LOW (\d+))/.exec(window);
+    if (rest) {
+      sum.HIGH += Number(rest[1] || 0);
+      sum.MED += Number(rest[2] || 0);
+      sum.LOW += Number(rest[3] || 0);
+    }
+    const want = { HIGH: Number(m[3]), MED: Number(m[4]), LOW: Number(m[5]) };
+    for (const k of ['HIGH', 'MED', 'LOW']) {
+      if (sum[k] !== want[k]) out.push(`${rel}: ${m[1]}~${m[2]} 리뷰의 ${k} 가 전체 ${want[k]}인데 묶음별 합은 ${sum[k]}다(${parts.map(p => p[1]).join("·")}) — 어느 항목이 어느 묶음에서 닫혔는지 세어 적으세요(389)`);
+    }
+  }
+  return out;
+}
+/**
+ * 셸 훅에서 **주석을 지운** 본문 (389, 384~387 리뷰 H-3)
+ *
+ * 왜: ㉓ 의 세 검사(가드 이름·`exit 1`·실재)가 **전부 주석으로 충족**됐다 — 본문을 `exit 0`
+ * 한 줄로 바꾸고 이름을 주석에 남기면 통과했고, `exit 1` 검사는 **386 이 더한 주석 31줄**이
+ * 떠받치고 있었다. 386 이 YAML 쪽에서 닫은 그 결함을 같은 커밋에서 셸 쪽에 새로 연 것이다.
+ * 소스 가드가 쓰는 `blankComments` 와 같은 사상 — 셸은 `#` 한 줄 주석뿐이라 간단하다.
+ */
+function shellCode(text) {
+  return String(text).split('\n').map(l => (/^\s*#/.test(l) ? '' : l)).join('\n');
+}
+/**
+ * 푸시 관문 훅이 **실제로 막는 모양인가** (389, 384~387 리뷰 H-3)
+ *
+ * 보는 것: ⓐ 가드 셋을 **코드에서** 부르는가 ⓑ 실패 때 `exit 1` 이 **코드에** 있는가
+ * ⓒ 가드를 부르기 **전에** 들여쓰지 않은 `exit 0` 으로 빠져나가지 않는가(리뷰가 심은 변이가
+ * 정확히 그 모양이었다 — 조건 없이 그 줄만 넣으면 훅이 아무것도 하지 않는다).
+ * 조건 안의 빠져나감(`  exit 0`·`… && exit 0`)은 정상이다(건너뛸 푸시가 있다).
+ */
+function hookProblems(rel, text, guards) {
+  const out = [];
+  const code = shellCode(text);
+  const lines = code.split('\n');
+  const missing = guards.filter(g => !code.includes(g));
+  if (missing.length > 0) out.push(`${rel}: 문서가 약속한 기록 가드를 **코드에서** 부르지 않는다 — 빠진 것: ${missing.join(" · ")}(주석은 도는 것이 아니다, 389)`);
+  if (!/^[^#\n]*\bexit 1\b/m.test(code)) out.push(`${rel}: 실패할 때 \`exit 1\` 하는 자리가 **코드에** 없다 — "푸시가 막힌다" 는 약속이 거짓이 된다(389)`);
+  const firstGuard = lines.findIndex(l => guards.some(g => l.includes(g)));
+  if (firstGuard > 0) {
+    const early = lines.slice(0, firstGuard).findIndex(l => /^exit 0\s*$/.test(l));
+    if (early >= 0) out.push(`${rel}: 가드를 부르기 전 ${early + 1}번째 줄에서 **조건 없이 \`exit 0\`** 한다 — 훅이 아무것도 막지 않는다(389)`);
+  }
+  return out;
+}
+/**
  * ㉔ **리뷰 기록의 반영 칸이 가리키는 묶음**(387, 381~383 리뷰 M-5)
  *
  * 왜: ④ 는 칸이 **비어 있지 않은지**만 본다. 그래서 383 이 세션 시작 문서에 "남은 10가지는
@@ -1909,21 +2022,54 @@ function trapFloorProblems(no, line, pairs) {
  * 그 자리에서 실패했다**(지그부터 재라는 교훈을 또 받았다). 반영된 칸의 번호 실재는 ①·⑱ 이
  * 묶음 줄에서 이미 보므로 여기서는 **미반영만** 본다. 칸의 말이 맞는지는 사람이 본다(352).
  */
-function reflectBatchProblems(rel, text, newest) {
+/** 그 자리가 **인용 안**인가 — 백틱 코드 조각·따옴표(389) */
+function insideQuote(line, at) {
+  const head = line.slice(0, at);
+  if ((head.match(/`/g) || []).length % 2 === 1) return true;
+  if ((head.match(/"/g) || []).length % 2 === 1) return true;
+  const openK = head.lastIndexOf('\u201c');
+  const closeK = head.lastIndexOf('\u201d');
+  return openK >= 0 && openK > closeK;
+}
+function reflectBatchProblems(rel, text, newest, seen = new Set()) {
   const out = [];
   // 387: 기준선에서 재니 **거짓 경보 둘**이 났다 — `미반영분 마무리(259, …)` 의 "미반영분" 과,
   //      괄호 안 산문의 수(`미반영 — **387**(그 줄은 384 에서 다시 써서…)`). 그래서 좁힌다:
   //      ⓐ `미반영` 은 **단독 낱말**(뒤에 한글이 붙으면 다른 말이다) ⓑ 번호는 **굵게 적힌 것**
   //      이거나 `383·384 에서` 꼴만 본다(둘 다 "어느 묶음에서 닫는다" 를 적는 자리다).
-  const BOLD = /미반영(?![가-힣])[^(\n]{0,24}?\*\*(\d{3,4})\*\*/g;
-  const PLAIN = /미반영(?![가-힣])[^(\n]{0,24}?(\d{3,4})(?:\s*·\s*(\d{3,4}))*\s*에서/g;
+  // 389(384~387 리뷰 H-2): 387 의 첫 판은 `미반영` 이라는 **낱말 하나**에만 걸렸다. 그런데
+  //      이 저장소가 실제로 쓴 문장은 "남은 10가지는 **383·384** 에서 닫는다" — 그 낱말이 없고,
+  //      굵게가 **숫자만** 감싸서 두 정규식 모두 막혔다(리뷰가 심어 보였다: 0건). 즉 ㉔ 는
+  //      **자신이 막겠다고 한 그 문장**을 못 잡았다. 열린 상태를 뜻하는 말을 모아 보고,
+  //      번호는 `**386·387** 에서`·`386·387 에서` 꼴까지 읽는다.
+  const OPEN = '미반영|남은|아직|예정|앞으로|다음 묶음|TODO';
+  const BOLD = new RegExp(`(?:${OPEN})(?![가-힣])[^(\\n]{0,24}?\\*\\*(\\d{3,4})\\*\\*`, 'g');
+  const PLAIN = new RegExp(`(?:${OPEN})(?![가-힣])[^(\\n]{0,28}?\\*{0,2}(\\d{3,4})(?:\\s*[·,]\\s*\\*{0,2}(\\d{3,4})\\*{0,2}){0,3}\\*{0,2}\\s*(?:에서|부터|에)(?![가-힣])`, 'g');
+  // 389: 방향 표지 뒤에 **닫는다는 뜻의 말**이 와야 "어느 묶음에서 닫는다" 는 주장이다 —
+  //      그러지 않으면 "남은 1개는 … 322~325 에서 흉내 서버 빌드로" 같은 평범한 글이 걸린다
+  //      (기준선에서 재며 내가 만든 거짓 경보다). `미반영` 칸(`미반영 — **387**`)은 그 자체가
+  //      상태 표시라 말이 더 필요 없다. 범위(`322~325`)는 묶음 하나를 가리키는 것이 아니다.
+  const CLOSE = /닫|반영|처리|고치|메우|예정|할 것|남겼/;
   for (const line of text.split('\n')) {
     const nums = [];
     for (const re of [BOLD, PLAIN]) {
-      for (const m of line.matchAll(re)) for (const g of m.slice(1)) if (g) nums.push(Number(g));
+      for (const m of line.matchAll(re)) {
+        const tail = line.slice(m.index + m[0].length, m.index + m[0].length + 16);
+        const strong = /미반영|TODO|다음 묶음/.test(m[0]);
+        if (!strong && !CLOSE.test(tail)) continue;
+        // 389: 인용은 **시작과 끝 양쪽**을 본다 — 리뷰 기록은 "아직·예정·… 을 모아 보고 `**386·387** 에서`"
+        //      처럼 **트리거는 밖, 수는 백틱 안**에 두고 인용한다(내가 그 글을 쓰자마자 거짓 경보가 났다).
+        if (insideQuote(line, m.index) || insideQuote(line, m.index + m[0].length - 1)) continue;
+        for (const g of m.slice(1)) {
+          if (!g) continue;
+          if (new RegExp(`\\d\\s*~\\s*${g}|${g}\\s*~\\s*\\d`).test(line)) continue; // 범위는 묶음 하나가 아니다
+          nums.push(Number(g));
+        }
+      }
     }
     for (const n of new Set(nums)) {
       if (n < 100 || n >= 2000) continue;
+      seen.add(n);
       if (n <= newest) out.push(`${rel}: "미반영 … ${n}" 이 **이미 끝난 묶음**을 가리킨다(가장 새 묶음 ${newest}) — 그 묶음에서 닫았으면 반영으로 적고, 아직이면 앞으로 올 번호를 적으세요(387)`);
     }
   }
@@ -2676,20 +2822,42 @@ function serverTestClaims(text, rel) {
   }
 }
 
+// ㉗ 리뷰 반영 수의 합 (389, 384~387 리뷰 M-4)
+{
+  let claims389 = 0;
+  for (const rel of CURRENT_DOCS) {
+    if (!fs.existsSync(path.join(ROOT, rel))) continue;
+    const found = reviewSumProblems(rel, hiddenBlanked(read(rel)));
+    claims389 += found.length;
+    for (const p of found) problems.push(p);
+  }
+  const totals389 = CURRENT_DOCS.filter(r => fs.existsSync(path.join(ROOT, r))).reduce((n, r) => n + (read(r).match(/분\*{0,2}\(\s*HIGH \d+/g) || []).length, 0);
+  console.log(`[check-docs-claims] ㉗ 리뷰 반영 수 선언 ${totals389}개 — 부분의 합 대조(어긋남 ${claims389}건)`);
+  if (totals389 === 0) problems.push(`지금 상태 문서에 "A~B 분(HIGH h·MED m·LOW l)" 선언이 없다 — ㉗ 가 아무것도 대조하지 않는다(389)`);
+}
+
 // ㉔ 리뷰 기록·지금 상태 문서의 반영 칸이 가리키는 묶음 (387, 381~383 리뷰 M-5)
 {
   const road387 = read(ROADMAP);
   const newest387 = Math.max(...allBatchNos(road387));
   const docs387 = [...CURRENT_DOCS, ...fs.readdirSync(path.join(ROOT, 'docs')).filter(f => /^REVIEW-.*\.md$/.test(f)).sort().slice(-3).map(f => `docs/${f}`)];
   let seen387 = 0;
+  const claimed387 = new Set();
   for (const rel of docs387) {
     if (!fs.existsSync(path.join(ROOT, rel))) continue;
-    const found = reflectBatchProblems(rel, hiddenBlanked(read(rel)), newest387);
+    const found = reflectBatchProblems(rel, hiddenBlanked(read(rel)), newest387, claimed387);
     seen387 += 1;
     for (const p of found) problems.push(p);
   }
-  console.log(`[check-docs-claims] ㉔ 반영 칸의 묶음 번호 — 문서 ${seen387}개(가장 새 묶음 ${newest387})`);
+  console.log(`[check-docs-claims] ㉔ 열린 상태가 가리키는 묶음 — 문서 ${seen387}개 · 주장 ${claimed387.size}개(가장 새 묶음 ${newest387})`);
   if (seen387 === 0) problems.push(`㉔ 가 반영 칸을 읽을 문서를 하나도 찾지 못했다 — 배선이 끊겼다(387)`);
+  // 389(리뷰 H-2): **주장 0개**는 통과가 아니다 — 387 당시 실제로 0개였는데 로그가 "문서 8개" 만
+  //      찍어 그 사실이 보이지 않았다. 리뷰 기록이 하나라도 있으면 열린 항목이 있거나 "전부 반영" 이
+  //      적혀 있어야 하고, 둘 다 아니면 ㉔ 가 아무것도 대조하지 않는다는 뜻이다.
+  if (claimed387.size === 0) {
+    const anyDone = docs387.some(rel => fs.existsSync(path.join(ROOT, rel)) && /반영 완료|전부 반영/.test(read(rel)));
+    if (!anyDone) problems.push(`㉔ 가 열린 상태 주장을 한 개도 찾지 못했다 — 리뷰 기록에 "반영 완료" 도 열린 항목도 없다(389)`);
+  }
 }
 
 // ㉕ `재검증 N차` 주장 ↔ 로드맵의 실제 차수 (387, 381~383 리뷰 M-6)
@@ -2721,23 +2889,50 @@ function serverTestClaims(text, rel) {
 //     합(통과+건너뜀)이 전체 수와 같아야 한다 — 자정 근처의 `238 통과·21 건너뜀` 도 같은 합이다.
 {
   const pairs387 = [];
+  const skipped389 = [];
   for (const rel of CURRENT_DOCS) {
     if (!fs.existsSync(path.join(ROOT, rel))) continue;
     const text = hiddenBlanked(read(rel));
     // 387: `건너뜀` 을 **요구**한다 — 없이 보면 "수정 없이 통과)·리뷰 반영(242" 같은 평범한 글에서
     //      짝이 생겨 거짓 경보가 났다(기준선에서 재며 알았다).
+    // 389(384~387 리뷰 M-5): **주제어도 요구**한다 — `test:server 47 통과·0 건너뜀`·
+    //      `test:outbox 12 통과, 0 건너뜀` 은 **다른 시험 묶음**인데 Playwright 수와 겨루게 됐다
+    //      (리뷰가 심어 거짓 경보 둘을 보였다). 그리고 **시각이 박힌 과거 실행 기록**은
+    //      그때의 사실이므로 세어서 건너뛴다(`markedPast` 는 앞 24자의 "당시" 만 본다).
     for (const m of text.matchAll(/(\d{2,4})\s*통과\s*[·,]\s*(?:(?:조건부\s*)?건너뜀\s*(\d{1,4})|(\d{1,4})\s*건너뜀)/g)) {
       if (markedPast(text, m.index, m[0].length)) continue;
+      // 389: 주제어는 **그 주장이 있는 줄 전체**에서 찾는다 — 앞 90자만 보니 살아 있는 주장
+      //      다섯 개가 전부 주제 밖으로 떨어졌다(브리핑은 한 줄이 아주 길다. 재며 알았다).
+      const lineStart = text.lastIndexOf('\n', m.index) + 1;
+      const lineEnd = text.indexOf('\n', m.index) < 0 ? text.length : text.indexOf('\n', m.index);
+      const hostLine = text.slice(lineStart, lineEnd);
+      const before = text.slice(Math.max(0, m.index - 90), m.index);
+      if (!/Playwright|playwright|E2E|e2e|스펙|조각|shard|테스트/.test(hostLine)) { skipped389.push(`${m[0].trim()}(주제 밖)`); continue; }
+      if (/\d{2}-\d{2} \d{2}:\d{2}/.test(before)) { skipped389.push(`${m[0].trim()}(시각 박힌 과거 실행)`); continue; }
       pairs387.push({ rel, raw: m[0], sum: Number(m[1]) + Number(m[2] ?? m[3]) });
     }
   }
   if (pairs387.length > 0) {
-    const listed = spawnSync('npx', ['playwright', 'test', '--list'], { cwd: ROOT, encoding: 'utf8', shell: process.platform === 'win32' });
-    const total = (String(listed.stdout || '').match(/Total: (\d+) tests/) || [])[1];
+    // 389(384~387 리뷰 L-2): `shell: true` 에 **인자 배열**을 함께 주면 Node 가 DEP0190 경고를 띄운다
+    //      (gate-light.mjs 가 바로 그 이유로 "명령을 한 문자열로 합쳐 넘긴다" 를 적어 뒀는데 387 이
+    //      그 선례를 되돌렸다 — 모든 Windows 실행에 경고가 찍혔다). 한 문자열로 넘긴다.
+    //      이 명령에는 바깥 입력이 섞이지 않는다(고정 문자열).
+    const listed = spawnSync('npx playwright test --list', { cwd: ROOT, encoding: 'utf8', shell: true });
+    // 389(리뷰 L-1): `Total: 1 test` 는 **단수**다 — `tests` 만 보면 한 건만 남긴 설정에서 침묵한다.
+    const total = (String(listed.stdout || '').match(/Total: (\d+) tests?\b/) || [])[1];
     if (!total) {
-      console.log('[check-docs-claims] ㉖ 건너뜀 — `playwright test --list` 를 읽을 수 없습니다(스펙 수 주장 ' + pairs387.length + '개를 대조하지 않았습니다)');
+      // 389(384~387 리뷰 H-1): 전에는 **로그 한 줄만 찍고 통과**했다 — 이 시리즈가 계속 쫓아온
+      //      "조용히 꺼지는 검사" 가 가장 새 검사 자신에게 있었다. 이제 **환경과 고장을 가린다**:
+      //      Playwright 가 아예 없으면(새 클론·설치 전) 건너뛴 사실을 **찍고**(⑮ 와 같은 규약),
+      //      **있는데 실패하면** 그것은 측정이 깨진 것이므로 그 자리에서 신고한다.
+      const installed = fs.existsSync(path.join(ROOT, 'node_modules', '@playwright', 'test'));
+      if (!installed) {
+        console.log(`[check-docs-claims] ㉖ 건너뜀 — @playwright/test 가 설치돼 있지 않습니다(스펙 수 주장 ${pairs387.length}개를 대조하지 않았습니다)`);
+      } else {
+        problems.push(`㉖ 가 \`npx playwright test --list\` 를 읽지 못해 스펙 수 주장 ${pairs387.length}개를 대조하지 않았다(종료 ${listed.status}, ${String(listed.error || '출력 없음').slice(0, 60)}) — Playwright 는 설치돼 있으니 명령이나 출력 모양이 깨진 것이다(389)`);
+      }
     } else {
-      console.log(`[check-docs-claims] ㉖ E2E 스펙 수 주장 ${pairs387.length}개 대조(실측 ${total}개)`);
+      console.log(`[check-docs-claims] ㉖ E2E 스펙 수 주장 ${pairs387.length}개 대조(실측 ${total}개)${skipped389.length > 0 ? ' · 건너뜀 ' + skipped389.length + '개: ' + skipped389.join(' · ') : ''}`);
       for (const p of pairs387) {
         if (p.sum !== Number(total)) problems.push(`${p.rel}: 적힌 "${p.raw.trim()}" 의 합이 ${p.sum} 인데 실측 스펙 수는 ${total}개다 — \`npx playwright test --list\` 로 세어 적으세요(387)`);
       }
@@ -2768,10 +2963,15 @@ function serverTestClaims(text, rel) {
     problems.push(`${promised.join(" · ")}: 푸시 관문(${hookPath})을 약속했는데 **그 파일이 없다** — 약속을 지우거나 훅을 되살리세요(386)`);
   } else if (promised.length > 0) {
     const text = read(hookPath);
-    const missing = guards.filter(g => !text.includes(g));
     if (guards.length < 3) problems.push(`package.json: check:docs·check:gap·check:notes 중 스크립트 경로를 읽지 못한 것이 있다 — ㉓ 가 훅을 제대로 대조할 수 없다(386)`);
-    if (missing.length > 0) problems.push(`${hookPath}: 문서가 약속한 기록 가드를 부르지 않는다 — 빠진 것: ${missing.join(" · ")}(386)`);
-    if (!/\bexit 1\b/.test(text)) problems.push(`${hookPath}: 실패할 때 \`exit 1\` 하는 자리가 없다 — "푸시가 막힌다" 는 약속이 거짓이 된다(386)`);
+    // 389(384~387 리뷰 H-3): **주석을 지운 본문**으로 본다 — 전에는 세 검사가 전부 주석으로 충족됐다.
+    for (const p of hookProblems(hookPath, text, guards)) problems.push(p);
+    // 389: 훅은 `core.hooksPath` 가 가리켜야 돈다 — 새 클론은 비어 있어 **처음부터 안 돈다**.
+    //      문서 넷이 "푸시가 막힌다" 고 단정하므로 그 전제도 본다(읽기만 한다 — 바꾸지 않는다).
+    const hp = spawnSync('git', ['config', '--get', 'core.hooksPath'], { cwd: ROOT, encoding: 'utf8' });
+    const hooksPath = String(hp.stdout || '').trim();
+    if (hp.status !== 0 && hp.status !== 1) console.log('[check-docs-claims] ㉓ `git config core.hooksPath` 를 읽을 수 없습니다 — 훅 활성 여부는 대조하지 않았습니다');
+    else if (hooksPath !== '.githooks') problems.push(`core.hooksPath 가 "${hooksPath || '(비어 있음)'}" 이다 — 그러면 이 저장소의 훅(코어 잠금 pre-commit·기록 관문 pre-push)이 **하나도 돌지 않는다**. \`git config core.hooksPath .githooks\`(docs/CORE-LOCK.md 최초 설정) (389)`);
   } else if (hookThere) {
     problems.push(`${hookPath} 가 있는데 **지금 상태 문서 어디에도 적혀 있지 않다** — 아무도 모르는 장치는 다음 세션이 지운다(386)`);
   }
