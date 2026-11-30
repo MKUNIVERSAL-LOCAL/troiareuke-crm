@@ -1029,6 +1029,20 @@ function selftest() {
         trap('수를 셀 수 없으면 새 줄에서만 신고한다', reviewItemListProblems('s.md', '- [x] 425 — 500~502 리뷰를 전부 반영했다(항목: H-1)', counts).some(p => /셀 수가 없다/.test(p)));
         trap('과거 줄은 건너뛴다', reviewItemListProblems('s.md', '- [x] 300 — 200~202 리뷰를 전부 반영했다', counts).length === 0);
         trap('건너뛴 자리를 센다', reviewItemListProblems('s.md', '- [x] 300 — 200~202 리뷰를 전부 반영했다', counts).skipped === 1);
+        // 436(427~430 리뷰 H-1): 바닥은 로드맵 줄에만 — 상태 문서는 번호가 없어 **전부 면제**였다
+        trap('상태 문서의 바닥은 0이다', reviewFloorFor('docs/OWNER-BRIEFING-2026-11-30.md', 'docs/R.md') === 0 && reviewFloorFor('docs/R.md', 'docs/R.md') === 421);
+        trap('번호 없는 줄에서도 열거를 요구한다', reviewItemListProblems('b.md', '받은 지적은 417~419 리뷰까지 전부 반영했습니다', counts, 0).some(p => /항목 열거가 없다/.test(p)));
+        trap('그 줄도 바닥이 421 이면 조용하다(옛 동작)', reviewItemListProblems('b.md', '받은 지적은 417~419 리뷰까지 전부 반영했습니다', counts, 421).length === 0);
+        // 436(리뷰 M-1): 줄 셈 넷이 같은 단위여야 한다 — 대조 + 선언 없음 + 건너뜀 = 전부 반영 줄
+        {
+          const many = ['- [x] 425 — 417~419 리뷰를 전부 반영했다(항목: H-1~H-5 · M-1~M-9 · L-1~L-12)',
+            '전부 반영했다(선언이 없는 줄)',
+            '- [x] 300 — 200~202 리뷰를 전부 반영했다'].join('\n');
+          const r = reviewItemListProblems('s.md', many, counts);
+          trap('줄 셈 넷이 더해진다', r.lines === 3 && r.checked === 1 && r.noDecl === 1 && r.skipped === 1 && r.reported === 0);
+          trap('신고한 줄도 센다', (() => { const q = reviewItemListProblems('s.md', '- [x] 425 — 417~419 리뷰를 전부 반영했다', counts); return q.reported === 1 && q.lines === 1 && q.skipped === 0; })());
+          trap('대조한 줄만 센다', reviewItemListProblems('s.md', '전부 반영했다(선언 없음)', counts).checked === 0);
+        }
         // 428 에서 한 번 틀렸다: 한 줄에 여러 범위가 있으면 **다른 범위의 열거**가 끌려왔다
         trap('열거는 바로 앞 범위와만 짝짓는다', reviewItemListProblems('s.md', '- [x] 425 — 393~396 리뷰를 보고 417~419 리뷰를 전부 반영했다(항목: H-1~H-5 · M-1~M-9 · L-1~L-12)', counts).length === 0);
         // 428(e): `항목:` 이라는 **낱말만** 적은 산문은 열거가 아니다(내 428 줄이 그렇게 걸렸다)
@@ -2140,9 +2154,24 @@ function reviewSumProblems(rel, text, roadmapForSum = '') {
  *       "지적이 아니라 확인" 이나 "한계로 적었다" 도 **열거에는 들어간다** — 무엇을 어떻게 했는지는
  *       묶음 글이 말하고, 기계는 **빠진 이름이 없는지**만 센다.
  */
+/**
+ * ㉗-2 의 바닥은 **로드맵 줄에만** 쓴다 (436, 427~430 리뷰 H-1)
+ *
+ * 왜: 바닥(421)은 "과거 묶음 줄은 고치지 않는다" 를 위한 것인데, 묶음 번호를 **로드맵 줄 머리**에서만
+ * 읽으므로 **지금 상태 문서는 번호가 없어 `no = 0 < 421`** 이 되어 열거 없는 "전부 반영" 이 전부
+ * 조용히 건너뛰어졌다. 428 이 M-4 를 닫으며 "문서 6개를 본다" 고 적었지만 **읽기 시작한 것과
+ * 집행하는 것은 다르다** — 리뷰가 브리핑에 문장을 심어 신고 0건임을 보였다.
+ * 상태 문서는 **지금의 상태**를 적는 곳이라 과거 면제가 필요 없다 → 바닥 0.
+ */
+function reviewFloorFor(rel, roadmap = ROADMAP) {
+  return rel === roadmap ? 421 : 0;
+}
 function reviewItemListProblems(rel, text, counts = new Map(), floorNo = 421) {
   const out = [];
   out.skipped = 0;
+  // 436(리뷰 M-1): 로그가 **출현 횟수**와 **줄 사건 수**를 나눠 "122 중 32" 처럼 읽혔다 —
+  //      실제로 열거를 대조한 줄은 아홉이었다. 같은 단위(줄)로 넷을 세어 호출부가 찍게 한다.
+  out.lines = 0; out.noDecl = 0; out.checked = 0; out.reported = 0;
   // 428(420~425 리뷰 H-3): 처음 판은 **선언 괄호**가 같은 줄에 있어야 발동해서, 425 가 쓴
   //      `417~419 리뷰 … 전부 반영(항목: …)` 을 **한 글자도 보지 않았다** — 421 이 만든 가드가
   //      그 주장을 처음 쓴 묶음을 통과시킨 것이다(로드맵의 "전부 반영" 76줄 중 괄호를 가진 것은 7줄).
@@ -2158,8 +2187,9 @@ function reviewItemListProblems(rel, text, counts = new Map(), floorNo = 421) {
     //      ⑨ 의 hiddenForClaims 와 같은 사상이다.
     const plain = line.replace(/"[^"]*"/g, ' ').replace(/`[^`]*`/g, ' ');
     if (!/전부 반영/.test(plain)) continue;
+    out.lines += 1;
     const decls = [...line.matchAll(DECL)];
-    if (decls.length === 0) continue;
+    if (decls.length === 0) { out.noDecl += 1; continue; }
     // 428(e): 첫 실행에서 **내 428 줄**이 걸렸다 — 그 줄은 `항목:` 이라는 **낱말을 설명**할 뿐
     //      열거하지 않는다. 뒤에 **항목 이름이 하나라도** 따라올 때만 열거로 본다(421(b) 가 인용을
     //      주장에서 뺀 것과 같은 뜻 — 낱말이 있다고 주장인 것은 아니다).
@@ -2174,6 +2204,7 @@ function reviewItemListProblems(rel, text, counts = new Map(), floorNo = 421) {
     const no = Number((/^- \[x\] (\d+)[ —]/.exec(line) || [])[1] ?? 0);
     if (at < 0) {
       if (no >= floorNo) {
+        out.reported += 1; // 436: 신고한 줄도 셈에 들어간다(넷의 합이 "전부 반영" 줄이어야 한다)
         const last = decls[decls.length - 1];
         out.push(`${rel}: ${last[1]}~${last[2]} 리뷰를 "전부 반영" 이라고 적었는데 **항목 열거가 없다** — "항목: H-1·H-2 · M-1~M-3 · L-1" 꼴로 모든 항목 이름을 적으세요(421)`);
       } else {
@@ -2191,6 +2222,7 @@ function reviewItemListProblems(rel, text, counts = new Map(), floorNo = 421) {
       : counts.get(key);
     if (!want) {
       if (no >= floorNo) {
+        out.reported += 1;
         out.push(`${rel}: ${key} 리뷰를 "전부 반영" 이라고 적었는데 **몇 건이었는지 셀 수가 없다** — 그 줄에 (HIGH h·MED m·LOW l) 을 적거나 그 리뷰의 기록 파일 머리말에 그 수를 적으세요(428)`);
       } else {
         out.skipped += 1;
@@ -2199,6 +2231,7 @@ function reviewItemListProblems(rel, text, counts = new Map(), floorNo = 421) {
     }
     const list = /항목:\s*([^)]+)\)/.exec(line.slice(at));
     if (!list) { out.skipped += 1; continue; }
+    out.checked += 1; // 436: **실제로 열거를 대조한 줄**만 센다(로그가 그 수를 찍는다)
     const got = { H: new Set(), M: new Set(), L: new Set() };
     for (const tok of list[1].matchAll(/([HML])-(\d+)(?:\s*~\s*(?:([HML])-)?(\d+))?/g)) {
       const grade = tok[1];
@@ -3368,20 +3401,37 @@ function serverTestClaims(text, rel) {
     if (r && c) reviewCounts.set(`${Number(r[1])}~${Number(r[2])}`, { H: Number(c[1]), M: Number(c[2]), L: Number(c[3]) });
   }
   const items27 = [];
-  let seen27 = 0, skip27 = 0, docs27 = 0;
-  for (const rel of [ROADMAP, ...CURRENT_DOCS]) {
+  let seen27 = 0, skip27 = 0, docs27 = 0, lines27 = 0, noDecl27 = 0, checked27 = 0, reported27 = 0;
+  // 436(리뷰 H-1): 문서마다 쓸 바닥을 **한 벌로 먼저 만든다** — 아래 loop 와 그 뒤의 배선 확인이
+  //      **같은 값**을 보므로, 바닥을 되돌리는 변이가 조용히 지나가지 못한다.
+  const floors27 = [ROADMAP, ...CURRENT_DOCS].map(rel => [rel, reviewFloorFor(rel)]);
+  for (const [rel, floor27] of floors27) {
     if (!fs.existsSync(path.join(ROOT, rel))) continue;
     const text = read(rel);
     docs27 += 1;
     seen27 += (text.match(/전부 반영/g) || []).length;
-    const found = reviewItemListProblems(rel, text, reviewCounts);
+    // 436(리뷰 H-1): 바닥은 **로드맵 줄에만** — 상태 문서는 번호가 없어 전부 면제되고 있었다.
+    const found = reviewItemListProblems(rel, text, reviewCounts, floor27);
     skip27 += found.skipped ?? 0;
+    lines27 += found.lines ?? 0;
+    noDecl27 += found.noDecl ?? 0;
+    checked27 += found.checked ?? 0;
+    reported27 += found.reported ?? 0;
     items27.push(...found);
   }
   for (const p of items27) problems.push(p);
   // 428(리뷰 M-5): ㉗-2 가 **무엇을 보았는지** 찍지 않았다 — 읽은 "전부 반영" 자리와 **건너뛴**
   //      자리(과거 줄·수를 셀 수 없는 자리)를 함께 찍어, 조용한 구간이 로그에 드러나게 한다.
-  console.log(`[check-docs-claims] ㉗ 리뷰 반영 수 선언 ${totals389}개(그중 로드맵 ${declRoadmap}개) — 부분의 합 대조(어긋남 ${claims389}건) · ㉗-2 문서 ${docs27}개의 "전부 반영" 자리 ${seen27}개 중 ${skip27}개는 과거·셀 수 없음으로 건너뜀 · 리뷰 기록에서 모은 수 ${reviewCounts.size}개 · 열거 대조(어긋남 ${items27.length}건)`);
+  // 436(리뷰 M-1): 출현 횟수와 줄 사건 수를 섞어 찍어 "122 중 32" 로 읽혔다 — **같은 단위(줄)**로
+  //      넷을 찍는다(대조한 줄 + 선언 없는 줄 + 건너뛴 줄 = 전부 반영 줄). 출현 수는 따로 적는다.
+  console.log(`[check-docs-claims] ㉗ 리뷰 반영 수 선언 ${totals389}개(그중 로드맵 ${declRoadmap}개) — 부분의 합 대조(어긋남 ${claims389}건) · ㉗-2 문서 ${docs27}개: "전부 반영" 줄 ${lines27}개 = **대조 ${checked27}** + 신고 ${reported27} + 선언 없음 ${noDecl27} + 건너뜀 ${skip27}(출현 ${seen27}회) · 리뷰 기록에서 모은 수 ${reviewCounts.size}개 · 열거 대조(어긋남 ${items27.length}건)`);
+  if (lines27 !== checked27 + reported27 + noDecl27 + skip27) problems.push(`㉗-2 의 줄 셈이 맞지 않는다 — 줄 ${lines27} ≠ 대조 ${checked27} + 신고 ${reported27} + 선언 없음 ${noDecl27} + 건너뜀 ${skip27}(436)`);
+  if (checked27 === 0) problems.push(`㉗-2 가 열거를 대조한 줄이 **0개**다 — 읽기만 하고 아무것도 겨루지 않는다(436, 리뷰 M-1)`);
+  // 436(리뷰 H-1): **배선 확인** — 상태 문서에 바닥이 남아 있으면 그 문서의 "전부 반영" 이 전부
+  //      조용해진다(428 이 "문서 6개를 본다" 고 적고도 집행되지 않던 그 자리). 값으로 확인한다.
+  for (const [rel, floor27] of floors27) {
+    if (rel !== ROADMAP && floor27 !== 0) problems.push(`㉗-2 가 상태 문서 ${rel} 에 바닥 ${floor27} 을 쓰고 있다 — 그 문서의 "전부 반영" 은 번호가 없어 전부 면제된다(436, 427~430 리뷰 H-1)`);
+  }
   if (seen27 === 0) problems.push(`지금 상태 문서·로드맵에 "전부 반영" 자리가 없다 — ㉗-2 가 아무것도 보지 않는다(428)`);
   // 428(d): 배선을 **로드맵 하나로 줄여도** 조용했다(리뷰 M-5 와 같은 부류) — 본 문서 수를 지킨다.
   if (docs27 < 2) problems.push(`㉗-2 가 문서 ${docs27}개만 보았다 — 로드맵과 지금 상태 문서를 함께 보아야 한다(브리핑 §1 의 "전부 반영" 이 이 검사의 동기다, 428)`);
