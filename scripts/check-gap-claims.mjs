@@ -264,7 +264,8 @@ function measureBatchMinutes(roadmap, gitLog = gitLogOnce) {
     pairs,
     rec: recMins,
     // 425: 큰 묶음은 표본이 작아 **없을 수도** 있다 — 그때는 null 로 두고 ⑪ 이 찍기만 한다
-    big: bigMins.length === 0 ? null : { n: bigMins.length, median: Math.round(pick(bigMins, 0.5)), p90: Math.round(pick(bigMins, 0.9)) },
+    q3: Math.round(q(0.75)), // 438: 9-4 표의 3사분 칸도 찍는다(겨루지는 않는다 — 표의 as-of 수다)
+    big: bigMins.length === 0 ? null : { n: bigMins.length, median: Math.round(pick(bigMins, 0.5)), p90: Math.round(pick(bigMins, 0.9)), max: Math.round(bigMins[bigMins.length - 1]) },
   };
 }
 
@@ -325,7 +326,7 @@ function unitClaimProblems(gap, measured, log) {
   //      행을 기계에 걸지 않았다 — 손으로 적은 수가 계획을 정하고 있었다. 그 행도 겨룬다.
   const big = /큰 묶음\([^)]*\)은 \*\*(\d+)개\*\* · 중앙 \*\*(\d+)분\*\* · 9할 \*\*(\d+)분\*\*/.exec(sec);
   const bigSaid = big ? { n: Number(big[1]), median: Number(big[2]), p90: Number(big[3]) } : null;
-  log(`⑪ 단위 실측 — 구현 묶음 ${measured.n}개(쌍 ${measured.pairs ?? "?"} 중 기록·가드 ${measured.rec ?? "?"}) · 중앙 ${measured.median}분(적힘 ${mid[1]}) · 9할 ${measured.p90}분(적힘 ${p90[1]}) · 큰 묶음 ${measured.big ? `${measured.big.n}개 · 중앙 ${measured.big.median}분 · 9할 ${measured.big.p90}분` : "없음"}(적힘 ${bigSaid ? `${bigSaid.n}개 · ${bigSaid.median}분 · ${bigSaid.p90}분` : "없음"})`);
+  log(`⑪ 단위 실측 — 구현 묶음 ${measured.n}개(쌍 ${measured.pairs ?? "?"} 중 기록·가드 ${measured.rec ?? "?"}) · 중앙 ${measured.median}분(적힘 ${mid[1]}) · 9할 ${measured.p90}분(적힘 ${p90[1]}) · 3사분 ${measured.q3}분 · 최대 ${measured.max}분 · 큰 묶음 ${measured.big ? `${measured.big.n}개 · 중앙 ${measured.big.median}분 · 9할 ${measured.big.p90}분` : "없음"}(적힘 ${bigSaid ? `${bigSaid.n}개 · ${bigSaid.median}분 · ${bigSaid.p90}분` : "없음"})`);
   if (!bigSaid) {
     out.push(`${GAP}: 9-4 에서 **큰 묶음** 수를 읽지 못했다 — 오너의 계획 수가 그 행에서 나오므로 "큰 묶음(추가 300줄 이상)은 **N개** · 중앙 **N분** · 9할 **N분**" 꼴로 적으세요(425)`);
   } else if (measured.big) {
@@ -341,6 +342,23 @@ function unitClaimProblems(gap, measured, log) {
     if (Math.abs(measured.big.p90 - bigSaid.p90) > UNIT_TOL) {
       out.push(`${GAP}: 9-4 가 큰 묶음 9할 **${bigSaid.p90}분** 이라고 적었는데 다시 재면 **${measured.big.p90}분**이다(${measured.big.n}개) — 계획 수의 상한이 이 수다(425)`);
     }
+  }
+  // 438(427~430 리뷰 L-3): **구현 묶음 개수**를 기계가 보지 않았다(427 의 ±3 은 큰 묶음 행만) —
+  //      9-4 가 "84개" 라고 적은 사이 실측은 86개가 됐다. 표본은 묶음이 쌓이면 **늘기만** 하므로
+  //      ±5 를 허용하고, 그보다 벌어지면 표가 다른 표본을 말하는 것이라 신고한다.
+  const nSaid = /\*\*구현 묶음 (\d+)개\*\*/.exec(sec);
+  if (!nSaid) {
+    out.push(`${GAP}: 9-4 에 "**구현 묶음 N개**" 가 없다 — ⑪ 이 표본 크기를 대조하지 않는다(438)`);
+  } else if (Math.abs(measured.n - Number(nSaid[1])) > 5) {
+    out.push(`${GAP}: 9-4 가 구현 묶음 **${nSaid[1]}개** 라고 적었는데 다시 세면 **${measured.n}개**다 — 표가 다른 표본을 말한다(허용 ±5, 438)`);
+  }
+  // 438(리뷰 L-2): 427 이 `max` 를 재게 했지만 **본검사가 문서와 겨루지 않았다**(selftest 전용이었다).
+  //      9-4 의 `최대` 칸이 무방비였다 — 그 칸도 겨룬다.
+  const maxSaid = /최대 \*\*(\d+)분\*\*/.exec(sec);
+  if (!maxSaid) {
+    out.push(`${GAP}: 9-4 에 "최대 **N분**" 이 없다 — ⑪ 이 최대값을 재 두고도 겨루지 않는다(438)`);
+  } else if (Math.abs(measured.max - Number(maxSaid[1])) > UNIT_TOL) {
+    out.push(`${GAP}: 9-4 가 최대 **${maxSaid[1]}분** 이라고 적었는데 다시 재면 **${measured.max}분**이다 — 표의 최대 칸이 낡았다(438)`);
   }
   if (Math.abs(measured.median - Number(mid[1])) > UNIT_TOL) {
     out.push(`${GAP}: 9-4 가 "구현 묶음 중앙 **${mid[1]}분**" 이라고 적었는데 커밋 시각으로 다시 재면 **${measured.median}분**이다(${measured.n}개) — 9절의 시간·영업일이 이 수에 걸려 있다(416)`);
@@ -793,6 +811,19 @@ function selftest() {
       ok('허용 오차 안이면 조용하다', !with_({ batchMinutes: { ...m, median: mid + 8 } }).some(p => /구현 묶음 중앙/.test(p)));
     }
     bite('9할 값이 틀리면 운다', { batchMinutes: { ...m, p90: 120 } }, /9할 \*\*\d+분\*\*" 이라고 적었는데/);
+    // 438(427~430 리뷰 L-2·L-3): **개수·최대 칸도 겨룬다** — 둘 다 기계 밖이었다(427 이 `max` 를
+    //      재게 했지만 본검사가 쓰지 않았고, 개수는 9-4 가 "84개" 로 적은 사이 86개가 됐다).
+    {
+      const nDec = /\*\*구현 묶음 (\d+)개\*\*/.exec(base.gap);
+      const maxDec = /최대 \*\*(\d+)분\*\*/.exec(base.gap);
+      ok('개수·최대가 적혀 있으면 조용하다', !with_({ batchMinutes: m }).some(p => /다른 표본을 말한다|최대 칸이 낡았다|표본 크기를 대조하지 않는다|최대값을 재 두고도/.test(p)));
+      bite('개수가 여섯 넘게 벌어지면 운다', { batchMinutes: { ...m, n: Number(nDec[1]) + 6 } }, /다른 표본을 말한다/);
+      ok('개수 ±5 는 조용하다', !with_({ batchMinutes: { ...m, n: Number(nDec[1]) + 5 } }).some(p => /다른 표본을 말한다/.test(p)));
+      bite('최대가 허용 오차를 넘으면 운다', { batchMinutes: { ...m, max: Number(maxDec[1]) + 9 } }, /최대 칸이 낡았다/);
+      ok('최대도 허용 오차 안이면 조용하다', !with_({ batchMinutes: { ...m, max: Number(maxDec[1]) + 8 } }).some(p => /최대 칸이 낡았다/.test(p)));
+      bite('개수 문장이 없으면 운다', { gap: base.gap.replace(/\*\*구현 묶음 \d+개\*\*/, '구현 묶음 여러 개'), batchMinutes: m }, /표본 크기를 대조하지 않는다/);
+      bite('최대 문장이 없으면 운다', { gap: base.gap.replace(/최대 \*\*\d+분\*\*/, '최대는 길다'), batchMinutes: m }, /최대값을 재 두고도 겨루지 않는다/);
+    }
     // 433(420~425 리뷰 L-3): 위 덫은 차이가 멀어서 **9할 쪽 경계가 한쪽도 박혀 있지 않았다** —
     //      비교를 `>=` 로 바꿔도 selftest 가 녹색이었다(리뷰가 변이로 실측). 중앙 쪽과 같은 모양으로
     //      **경계 둘**을 박는다. 9할은 영업일 **상한**을 정하는 수다.
