@@ -1050,6 +1050,24 @@ function selftest() {
         trap('두 시간대의 수가 다르면 잡는다', assetTzProblems([1, 2, 3], [1, 2, 3, 4]).some(p => /UTC 3개 · KST 4개/.test(p)));
         trap('같으면 조용하다', assetTzProblems([1, 2, 3], [1, 2, 3]).length === 0);
         trap('한쪽을 못 돌리면 조용하다', assetTzProblems(null, [1]).length === 0 && assetTzProblems([1], null).length === 0);
+        // ㉚(434, 420~425 리뷰 L-9): 머리말의 열린 항목이 묶음 줄의 반영 목록과 겹치면 잡는다
+        {
+          const rv = ['# 420~425 독립 리뷰 기록 — **반영 427**(HIGH 1·MED 0·LOW 11)', '',
+            '> **아직 열려 있는 셋**: L-1(가) · L-6(나) · L-9(다).', '>', '> **M-6 은 반박했다**: L-3 은 여기 있어도 열린 목록이 아니다.'].join('\n');
+          const road = ['- [x] 433 — 무언가(12-01 06:40, 420~425 리뷰 L-3·L-4): 고쳤다.',
+            '- [x] 434 — 또 무언가(12-01 07:00, 420~425 리뷰 L-9): 고쳤다.'].join('\n');
+          const no434 = road.split('\n')[0];
+          trap('열린 항목을 닫았다고 적으면 잡는다', openItemProblems('r.md', rv, road).some(p => /L-9 를 \*\*아직 열려 있다\*\*고 적었는데 묶음 \*\*434\*\*/.test(p)));
+          trap('닫힌 목록에 없으면 조용하다', openItemProblems('r.md', rv, no434).length === 0);
+          trap('열린 목록 밖의 이름은 겨루지 않는다', !openItemProblems('r.md', rv, no434 + '\n- [x] 435 — (420~425 리뷰 L-1)').some(p => /L-3/.test(p)));
+          // 434: 처음 이 덫을 "낱말 경계" 로 적었는데 **그 변이에 조용했다**(이름을 집합으로 겨루므로
+          //      `\b` 와 무관하다 — 헛도는 덫이었다). 실제로 지켜야 하는 것은 **이름을 통째로** 겨루는
+          //      것이다: `startsWith`·`includes` 로 겨루는 구현이면 열린 L-1 이 닫힌 L-10 에 끌려간다.
+          trap('이름을 통째로 겨룬다(L-1 이 L-10 에 끌려가지 않는다)', openItemProblems('r.md', rv, '- [x] 436 — 무언가(420~425 리뷰 L-10·L-11): 고쳤다.').length === 0);
+          trap('다른 범위의 묶음 줄과는 짝짓지 않는다', openItemProblems('r.md', rv, '- [x] 437 — 무언가(410~413 리뷰 L-9): 고쳤다.').length === 0);
+          trap('열린 항목을 읽는다', openItemProblems('r.md', rv, no434).open.join('·') === 'L-1·L-6·L-9');
+          trap('머리말에 열린 자리가 없으면 겨루지 않는다', openItemProblems('r.md', '# 420~425 리뷰 기록', road).open.length === 0);
+        }
       }
       trap('백틱 안의 전부 반영은 주장이 아니다', reviewItemListProblems('s.md', '- [x] 428 — 425 줄은 `417~419 리뷰 … 전부 반영(항목: …)` 으로 적었다', counts).length === 0);
         trap('이름이 뒤따르면 열거로 읽는다', reviewItemListProblems('s.md', '- [x] 428 — 417~419 리뷰를 전부 반영했다(항목: H-1~H-5 · M-1~M-9 · L-1~L-12)', counts).length === 0);
@@ -2210,6 +2228,56 @@ function reviewItemListProblems(rel, text, counts = new Map(), floorNo = 421) {
  * ⓑ 문서가 열거한 묶음 번호가 그 커밋들의 묶음 번호와 같은가(커밋 제목의 `NNN` 으로 읽는다).
  * 한계: 커밋 제목에 묶음 번호가 없으면 번호 대조는 건너뛴다(수 대조만 한다).
  */
+/**
+ * ㉚ **리뷰 기록 머리말의 "열린 항목" ↔ 묶음 줄이 닫았다고 적는 항목** (434, 420~425 리뷰 L-9)
+ *
+ * 왜: ㉔ 는 `미반영 — **NNN**` 꼴만 보아 **"아무것도 보고 있지 않다"를 찍으며 통과**하고 있었다
+ * (리뷰 L-9). 그 사각이 바로 드러났다 — 432 가 `REVIEW-420-425` 머리말에 "아직 열려 있는 일곱"
+ * 을 적었는데 **그 묶음 자신이 L-10·L-11 을 닫고 있었고**, 다음 묶음(433)이 L-3·L-4 를 닫자 또
+ * 틀렸다. 사람이 손으로 지켜야 하는 칸은 반드시 낡는다(이 저장소가 ㉗·㉙ 에서 배운 것과 같다).
+ *
+ * 보는 것: 머리말의 열린 항목이 **같은 범위를 가리키는 묶음 줄**의 반영 목록에 있으면 신고한다.
+ * 한계: ㉠ 묶음 줄이 `A~B 리뷰 X·Y` 꼴로 **범위와 함께** 적어야 짝짓는다(범위 없는 "리뷰 L-3" 은
+ * 보지 않는다 — 어느 리뷰인지 알 수 없다) ㉡ 머리말에 열린 항목이 하나도 없으면 겨룰 것이 없고,
+ * 그 사실을 **찍는다**(신고가 아니다 — 전부 닫힌 상태도 정상이다) ㉢ `아직 열려 있는` 이라는 글이
+ * 있어야 그 토막을 읽는다 — 옛 기록들이 쓰는 `아직 열려 있다`(서술) 꼴은 **목록이 아니라서** 보지
+ * 않는다. 그래서 지금 이 검사가 겨루는 자리는 **열린 항목을 목록으로 적은 기록**뿐이고, 그 수를
+ * 로그에 찍는다(0이면 "겨룰 것이 없다" 고 말한다 — 조용히 통과하지 않는다, 389 의 교훈).
+ */
+function openItemProblems(rel, text, roadmap) {
+  const out = [];
+  const head = /^#[^\n]*?(\d{3,4})~(\d{3,4})/.exec(text);
+  const at = text.indexOf('아직 열려 있는');
+  if (!head || at < 0) { out.open = []; return out; }
+  const range = `${head[1]}~${head[2]}`;
+  // 열린 항목 목록은 **그 인용 블록 한 토막**이다 — 빈 인용줄(`>` 만) 또는 빈 줄에서 끊는다.
+  const tail = text.slice(at);
+  const cut = Math.min(...[/\n>\s*\n/.exec(tail)?.index, /\n\s*\n/.exec(tail)?.index, 800].filter(v => v !== undefined));
+  const block = tail.slice(0, cut);
+  const open = [...new Set([...block.matchAll(/\b([HML])-(\d{1,2})\b/g)].map(m => `${m[1]}-${m[2]}`))];
+  out.open = open;
+  if (open.length === 0) return out;
+  // 묶음 줄이 "이 범위의 리뷰 X·Y 를 반영했다" 고 적는 자리만 모은다(머리의 괄호 꼴).
+  const closed = new Map();
+  for (const line of String(roadmap).split('\n')) {
+    const b = /^- \[x\] (\d{3,4}) —/.exec(line);
+    if (!b) continue;
+    const re = new RegExp(range.replace('~', '~') + ' 리뷰 ((?:[HML]-\\d{1,2}(?:·|, )?)+)', 'g');
+    for (const m of line.matchAll(re)) {
+      for (const c of m[1].matchAll(/([HML])-(\d{1,2})/g)) {
+        const code = `${c[1]}-${c[2]}`;
+        if (!closed.has(code)) closed.set(code, b[1]);
+      }
+    }
+  }
+  for (const code of open) {
+    if (closed.has(code)) {
+      out.push(`${rel}: 머리말이 ${code} 를 **아직 열려 있다**고 적었는데 묶음 **${closed.get(code)}** 줄이 그것을 반영했다고 적는다 — 둘 중 하나가 거짓이다(434)`);
+    }
+  }
+  return out;
+}
+
 /**
  * ㉙ 의 `--since` 값 — **시간대를 적는다** (431, CI 가 두 번 빨개져서 드러났다)
  *
@@ -3373,6 +3441,22 @@ function serverTestClaims(text, rel) {
     //      이 검사는 아무것도 대조하지 않고 있다는 사실을 눈에 띄게 찍는다.
     else console.log('[check-docs-claims] ㉔ 대조한 주장 0개 — 지금 이 검사는 아무것도 보고 있지 않다(리뷰 기록이 "반영 완료" 로 적혀 있어 통과)');
   }
+}
+
+// ㉚ 리뷰 기록 머리말의 열린 항목 ↔ 묶음 줄의 반영 목록 (434, 420~425 리뷰 L-9)
+{
+  const road434 = read(ROADMAP);
+  const files434 = fs.readdirSync(path.join(ROOT, 'docs')).filter(f => /^REVIEW-\d+-\d+.*\.md$/.test(f)).sort();
+  let docs434 = 0, openAll = 0;
+  for (const f of files434) {
+    const rel = `docs/${f}`;
+    const found = openItemProblems(rel, hiddenBlanked(read(rel)), road434);
+    docs434 += 1;
+    openAll += found.open.length;
+    for (const p of found) problems.push(p);
+  }
+  console.log(`[check-docs-claims] ㉚ 리뷰 기록 ${docs434}개의 머리말 — 열린 항목 ${openAll}개를 묶음 줄의 반영 목록과 대조${openAll === 0 ? ' (열린 항목이 없어 지금은 겨룰 것이 없다 — 찍기)' : ''}`);
+  if (docs434 === 0) problems.push(`㉚ 가 리뷰 기록을 하나도 찾지 못했다 — 배선이 끊겼다(434)`);
 }
 
 // ㉕ `재검증 N차` 주장 ↔ 로드맵의 실제 차수 (387, 381~383 리뷰 M-6)
