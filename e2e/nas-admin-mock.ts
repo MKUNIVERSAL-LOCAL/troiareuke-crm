@@ -1,3 +1,4 @@
+import { expect } from '@playwright/test';
 import type { Page, Route } from '@playwright/test';
 
 /**
@@ -91,9 +92,21 @@ export async function installHealthyNas(page: Page): Promise<void> {
   await page.route(`${UPDATE}/portable/latest.json**`, route => json(route, { version: '1.0.63', releaseDate: '2026-11-25' }));
 }
 
+/**
+ * 흉내 서버 어드민 로그인 (322) — **로그인이 끝날 때까지 기다린다**(431).
+ *
+ * 왜: 431 까지 이 헬퍼는 [로그인] 을 누르고 바로 돌아왔다. 부르는 쪽은 곧바로
+ * `page.goto('/admin/users')` 로 떠나는데, 그 사이에 로그인이 끝나지 않으면 앱이
+ * **로그인 화면으로 되돌려 보낸다** — 그러면 `승인된 계정` 같은 칸이 끝까지 안 보인다.
+ * 2026-11-30 머지 관문(client-ci 46504637285)이 바로 그렇게 **처음과 재시도 둘 다** 빨갰고,
+ * 받아 둔 `error-context.md` 의 화면이 **어드민 로그인 화면**("관리자 인증")이었다.
+ * 소스는 그 사이 바뀐 것이 없고 바로 다음 실행은 통과했다 — 간헐이라 더 위험하다.
+ * `admin-nas.spec.ts` 는 처음부터 이 기다림을 자기 쪽에 적어 두고 있었다(같은 모양을 여기로).
+ */
 export async function loginAsSuperadmin(page: Page): Promise<void> {
   await page.goto('/admin/login');
   await page.getByPlaceholder('admin@troiareuke.com').fill(SUPERADMIN.email);
   await page.getByPlaceholder('••••••••••').fill('test-password-only-for-mock');
   await page.locator('form button[type="submit"]').first().click();
+  await expect(page).toHaveURL(/\/admin\/dashboard/, { timeout: 20_000 });
 }

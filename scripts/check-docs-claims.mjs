@@ -1043,6 +1043,13 @@ function selftest() {
         trap('문단에 없는 묶음을 잡는다', assetSourceProblems('p.md', doc.replace('**424**', '**(없음)**'), three).some(p => /424\*\* 이 그 문단에 적혀 있지 않다/.test(p)));
         trap('꼴을 읽지 못하면 신고한다', assetSourceProblems('p.md', '자산은 그대로입니다', three).some(p => /꼴을 읽지 못했다/.test(p)));
         trap('git 을 못 돌리면 찍기만 한다', assetSourceProblems('p.md', doc, () => null).length === 0);
+        // 431: 머지 관문이 두 번 빨갰던 자리 — `--since` 에 시간대가 없으면 기계마다 다른 창을 본다
+        trap('--since 에 +09:00 을 박는다', assetSinceIso('15', '25', '44') === '2026-11-30T15:25:44+09:00');
+        trap('시간대를 떼면 잡는다', assetSinceProblems('2026-11-30 15:25:44').some(p => /시간대가 없다/.test(p)));
+        trap('오프셋이 있으면 조용하다', assetSinceProblems(assetSinceIso('15', '25', '44')).length === 0);
+        trap('두 시간대의 수가 다르면 잡는다', assetTzProblems([1, 2, 3], [1, 2, 3, 4]).some(p => /UTC 3개 · KST 4개/.test(p)));
+        trap('같으면 조용하다', assetTzProblems([1, 2, 3], [1, 2, 3]).length === 0);
+        trap('한쪽을 못 돌리면 조용하다', assetTzProblems(null, [1]).length === 0 && assetTzProblems([1], null).length === 0);
       }
       trap('백틱 안의 전부 반영은 주장이 아니다', reviewItemListProblems('s.md', '- [x] 428 — 425 줄은 `417~419 리뷰 … 전부 반영(항목: …)` 으로 적었다', counts).length === 0);
         trap('이름이 뒤따르면 열거로 읽는다', reviewItemListProblems('s.md', '- [x] 428 — 417~419 리뷰를 전부 반영했다(항목: H-1~H-5 · M-1~M-9 · L-1~L-12)', counts).length === 0);
@@ -2203,6 +2210,29 @@ function reviewItemListProblems(rel, text, counts = new Map(), floorNo = 421) {
  * ⓑ 문서가 열거한 묶음 번호가 그 커밋들의 묶음 번호와 같은가(커밋 제목의 `NNN` 으로 읽는다).
  * 한계: 커밋 제목에 묶음 번호가 없으면 번호 대조는 건너뛴다(수 대조만 한다).
  */
+/**
+ * ㉙ 의 `--since` 값 — **시간대를 적는다** (431, CI 가 두 번 빨개져서 드러났다)
+ *
+ * 왜: 429 는 `--since=2026-11-30 15:25:44` 처럼 **오프셋 없이** 넘겼다. git 은 그런 값을
+ * **자기 프로세스의 지역 시간**으로 읽으므로 개발 PC(KST)와 머지 관문 러너(UTC)가 **서로 다른
+ * 창**을 본다 — 404(11-30 15:33:53+09:00)가 KST 창에는 들고 UTC 창에는 들지 않아, CI 에서만
+ * "커밋이 3개인데 4개라고 적혀 있다" 는 **거짓 신고**가 났다(client-ci 46504637285·46509712130).
+ * 문서의 시각은 **한국 시간**이므로 `+09:00` 을 박아 두면 어느 기계에서도 같은 창을 본다.
+ * 집안 규칙: **환경 차이는 찍고, 기록 문제만 신고한다** — 429 는 그 선을 넘었다.
+ */
+function assetSinceIso(hh, mm, ss) {
+  return `2026-11-30T${hh}:${mm}:${ss}+09:00`;
+}
+function assetSinceProblems(since) {
+  if (/[+-]\d{2}:\d{2}$/.test(String(since))) return [];
+  return [`㉙ 의 --since 값(${since})에 시간대가 없다 — git 이 기계의 지역 시간으로 읽어 CI 와 개발 PC 가 다른 창을 본다(431)`];
+}
+/** 같은 `--since` 로 두 시간대에서 센 수가 다르면 **내 코드의 결함**이다(431) */
+function assetTzProblems(utcRows, kstRows) {
+  if (utcRows === null || kstRows === null) return [];
+  if (utcRows.length === kstRows.length) return [];
+  return [`㉙ 의 창이 시간대에 따라 다르다 — UTC ${utcRows.length}개 · KST ${kstRows.length}개. --since 에 오프셋이 빠졌다(431)`];
+}
 function assetSourceProblems(rel, text, gitLog) {
   const out = [];
   const m = /자산 빌드\(\*{0,2}(\d{2}):(\d{2}):(\d{2})\*{0,2}\) 뒤 앱 소스를 고친 커밋은 \*{0,2}(\d+)개/.exec(text);
@@ -3297,15 +3327,22 @@ function serverTestClaims(text, rel) {
   if (fs.existsSync(path.join(ROOT, PRE))) {
     const text = read(PRE);
     const when = /자산 빌드\(\*{0,2}(\d{2}):(\d{2}):(\d{2})/.exec(text);
-    const gitLog = () => {
-      if (!when) return null;
-      // 문서가 적은 시각은 **빌드한 날**의 것이다 — 그 날짜는 같은 문서가 11-30 로 적고 있다.
-      const since = `2026-11-30 ${when[1]}:${when[2]}:${when[3]}`;
-      const r = spawnSync('git', ['log', `--since=${since}`, '--format=%H%x09%s', '--', 'src', 'electron', 'server'], { cwd: ROOT, encoding: 'utf8' });
+    // 문서가 적은 시각은 **빌드한 날**의 것이다 — 그 날짜는 같은 문서가 11-30 로 적고 있다.
+    const since = when ? assetSinceIso(when[1], when[2], when[3]) : null;
+    const logAt = tz => {
+      if (!since) return null;
+      const r = spawnSync('git', ['log', `--since=${since}`, '--format=%H%x09%s', '--', 'src', 'electron', 'server'],
+        { cwd: ROOT, encoding: 'utf8', env: { ...process.env, TZ: tz } });
       if (r.status !== 0) return null;
       return r.stdout.split('\n').filter(Boolean).map(l => { const [hash, ...rest] = l.split('\t'); return { hash, subject: rest.join('\t') }; });
     };
-    const found = assetSourceProblems(PRE, text, gitLog);
+    // 431: 같은 값을 **두 시간대에서** 돌려 창이 기계에 따라 흔들리지 않음을 확인한다(CI 거짓 신고의 원인).
+    const kst = logAt('Asia/Seoul');
+    const utc = logAt('UTC');
+    if (since) for (const p of assetSinceProblems(since)) problems.push(p);
+    for (const p of assetTzProblems(utc, kst)) problems.push(p);
+    console.log(`[check-docs-claims] ㉙-2 시간대 교차 — UTC ${utc === null ? '건너뜀' : utc.length + '개'} · KST ${kst === null ? '건너뜀' : kst.length + '개'}(--since ${since ?? '읽지 못함'}, 431)`);
+    const found = assetSourceProblems(PRE, text, () => kst);
     for (const p of found) problems.push(p);
     if (found.print) console.log(`[check-docs-claims] ${found.print}`);
   }
