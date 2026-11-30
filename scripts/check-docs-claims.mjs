@@ -204,6 +204,11 @@ function exemptionClaims(text, rel) {
  *      한 줄이 1만 자가 넘어, 앞쪽 글의 따옴표 짝이 깨지면 뒤의 모든 주장이 **조용히** 면제됐다.
  *      그리고 건너뛴 자리는 종류별로 **세어 찍는다**(과거·주제 밖·인용) — 조용한 건너뜀을 남기지 않는다.
  *
+ *      **한계**(396, 388~392 리뷰 L-7): `N자리 중 M자리` 모양은 수 앞 12자에 `지금` 이 없으면
+ *      **과거 서술**로 분류해 대조하지 않는다(369 의 설계다 — 그 모양은 역사 줄에 많다). 그래서
+ *      지금 상태를 그 모양으로 적으려면 **`지금` 을 함께 적어야** 기계가 본다. `N개 중 M자리`
+ *      모양에는 그 제약이 없다(주제어만 있으면 대조한다). 로그가 과거로 분류한 수를 찍는다.
+ *
  *      `지금` 과 `당시` 가 함께 참일 수는 **없다**(당시 뒤에는 분리자만 와야 한다). 368 이 그 자리에
  *      "가까운 쪽이 이긴다" 는 우선순위 규칙을 적어 두었는데 **사실이 아니고**, 그 줄은 도달 불가였다
  *      (조합 전수로 동시 참 0회를 확인했다). 줄을 지우고 덫을 실제 갈림에 걸었다.
@@ -1002,6 +1007,11 @@ function selftest() {
       trap('HIGH 를 적지 않은 부분도 더한다', reviewSumProblems('s.md', '**381~383 분**(HIGH 0·MED 4·LOW 2)은 386(MED 2·LOW 1)·387(MED 2·LOW 1)에서').length === 0);
       trap('한 등급만 적은 부분도 더한다', reviewSumProblems('s.md', '**378~380 분**(HIGH 1·MED 5·LOW 11)은 382(HIGH 1·MED 3·LOW 3)·384(MED 2·LOW 3)·385(LOW 5)에서').length === 0);
       trap('수가 없는 괄호는 부분이 아니다', reviewSumProblems('s.md', '**381~383 분**(HIGH 2·MED 5·LOW 7)은 386(가드)·387(기록)에서').length === 0);
+      // 396(리뷰 M-1): 같은 뜻의 다른 낱말도 본다
+      trap('나머지 N가지는 … 에서 닫는다 를 잡는다', reflectBatchProblems('r.md', '나머지 10가지는 **383** 에서 닫는다', 383).length === 1);
+      trap('보류·미처리·못 닫은 도 본다', reflectBatchProblems('r.md', '보류한 3건은 **382** 에서 처리한다', 383).length === 1 && reflectBatchProblems('r.md', '미처리 2건은 **381** 에서 고친다', 383).length === 1);
+      // 396(리뷰 M-2): `남은 …` 몫은 **미래 묶음**을 가리켜야 한다
+      trap('남은 몫이 끝난 묶음을 가리키면 잡는다', reviewSumProblems('s.md', '**381~383 분**(HIGH 2·MED 5·LOW 7)은 386(HIGH 2·MED 3·LOW 6)·387(MED 2·LOW 1)에서 반영했고 **남은 MED 0·LOW 0 은 300 에서 닫는다**', read(ROADMAP)).some(p => /이미 끝난 묶음/.test(p)));
       trap('아직 닫지 않은 몫도 더한다', reviewSumProblems('s.md', '**384~387 분**(HIGH 3·MED 6·LOW 8)은 389(HIGH 3·MED 3·LOW 2)에서 반영했고 **남은 MED 3·LOW 6 은 390 에서 닫는다**').length === 0);
       trap('남은 몫까지 더해도 모자라면 잡는다', reviewSumProblems('s.md', '**384~387 분**(HIGH 3·MED 6·LOW 8)은 389(HIGH 3·MED 3·LOW 2)에서 반영했고 **남은 MED 1·LOW 6 은 390 에서 닫는다**').some(p => /MED/.test(p)));
       // 389: 리뷰 기록은 결함을 **인용**한다 — 인용 안의 수는 주장이 아니다.
@@ -1960,7 +1970,7 @@ function trapFloorProblems(no, line, pairs) {
  * (실제로는 386 이 MED 3·LOW 6 을 반영했다). 선언한 전체와 묶음별 부분의 **합이 같은지**는
  * 산수이므로 기계가 본다. 부분이 하나도 없으면(아직 안 적었으면) 보지 않는다.
  */
-function reviewSumProblems(rel, text) {
+function reviewSumProblems(rel, text, roadmapForSum = '') {
   const out = [];
   const TOTAL = /\*{0,2}(\d{3,4})~(\d{3,4}) 분\*{0,2}\(\s*HIGH (\d+)[·,]\s*MED (\d+)[·,]\s*LOW (\d+)\s*\)/g;
   // 389 고침: 부분은 **한 등급만** 적을 수도 있다(`385(LOW 5)`) — MED 를 요구하니 그 부분을
@@ -1987,8 +1997,17 @@ function reviewSumProblems(rel, text) {
     if (!any) continue;
     // 389 고침: **아직 닫지 않은 몫**도 더한다 — "남은 MED 3·LOW 6 은 390 에서 닫는다" 가
     //      그 글의 뜻이고, 그러지 않으면 반영이 진행 중인 리뷰를 "합이 모자라다" 고 말한다.
-    const rest = /남은 (?:HIGH (\d+)[·,]\s*)?(?:MED (\d+)[·,]\s*)?(?:LOW (\d+))/.exec(window);
+    // 396(388~392 리뷰 M-2): `남은 …` 더하기는 **공짜 크레딧**이었다 — 틀린 부분 수에 그 한 조각을
+    //      붙이면 통과했다. 그 몫을 적으려면 **아직 오지 않은 묶음**을 가리켜야 한다(끝난 묶음에
+    //      "남은 몫" 을 적는 것은 그 자체가 거짓이고, ㉔ 가 한 묶음 늦게야 잡는다).
+    const rest = /남은 (?:HIGH (\d+)[·,]\s*)?(?:MED (\d+)[·,]\s*)?(?:LOW (\d+))[^\n]{0,24}?(\d{3,4})\s*(?:에서|부터|에)/.exec(window);
     if (rest) {
+      const restBatch = Number(rest[4]);
+      // 396: 로드맵 글을 받지 못한 호출(덫)에서는 미래 여부를 알 수 없다 — 그 가지만 건너뛴다.
+      const sumNos = roadmapForSum ? [...allBatchNos(roadmapForSum)] : [];
+      if (sumNos.length > 0 && restBatch <= Math.max(...sumNos)) {
+        out.push(`${rel}: ${m[1]}~${m[2]} 리뷰의 "남은 …" 이 **이미 끝난 묶음 ${restBatch}** 를 가리킨다 — 그 몫을 그 묶음에서 닫았으면 부분으로 적고, 아직이면 앞으로 올 번호를 적으세요(396)`);
+      }
       sum.HIGH += Number(rest[1] || 0);
       sum.MED += Number(rest[2] || 0);
       sum.LOW += Number(rest[3] || 0);
@@ -2112,9 +2131,16 @@ function reflectBatchProblems(rel, text, newest, seen = new Set()) {
   //      굵게가 **숫자만** 감싸서 두 정규식 모두 막혔다(리뷰가 심어 보였다: 0건). 즉 ㉔ 는
   //      **자신이 막겠다고 한 그 문장**을 못 잡았다. 열린 상태를 뜻하는 말을 모아 보고,
   //      번호는 `**386·387** 에서`·`386·387 에서` 꼴까지 읽는다.
-  const OPEN = '미반영|남은|아직|예정|앞으로|다음 묶음|TODO';
-  const BOLD = new RegExp(`(?:${OPEN})(?![가-힣])[^(\\n]{0,24}?\\*\\*(\\d{3,4})\\*\\*`, 'g');
-  const PLAIN = new RegExp(`(?:${OPEN})(?![가-힣])[^(\\n]{0,28}?\\*{0,2}(\\d{3,4})(?:\\s*[·,]\\s*\\*{0,2}(\\d{3,4})\\*{0,2}){0,3}\\*{0,2}\\s*(?:에서|부터|에)(?![가-힣])`, 'g');
+  // 396(388~392 리뷰 M-1): 같은 뜻을 다른 낱말로 적으면 전부 통과했다 — `나머지 10가지는 …`,
+  //      `보류한 3건은 …`, `미처리 2건은 …`, `못 닫은 1건은 …`. 낱말 목록은 끝이 없다는 것을
+  //      378 의 금지 목록에서 배웠으므로, **반대 방향**(반영 칸 ↔ 끝난 묶음)은 ㉔ 가 이미 본다.
+  //      목록은 리뷰가 실제로 심어 보인 네 낱말까지 넓히고, 그 한계를 여기 적어 둔다.
+  // 396 고침: `보류한`·`미처리된` 은 어간에 어미가 붙는다 — `(?![가-힣])` 를 전체에 걸면 그 말들을
+  //      놓친다(덫이 그 자리에서 실패했다). `미반영` 만 단독을 요구하고(`미반영분` 은 다른 말이다)
+  //      나머지는 뒤에 한두 음절이 붙어도 읽는다.
+  const OPEN = '미반영(?![가-힣])|(?:남은|나머지|보류|미처리|못 닫은|못 고친|아직|예정|앞으로|다음 묶음|TODO)[가-힣]{0,2}';
+  const BOLD = new RegExp(`(?:${OPEN})[^(\\n]{0,24}?\\*\\*(\\d{3,4})\\*\\*`, 'g');
+  const PLAIN = new RegExp(`(?:${OPEN})[^(\\n]{0,28}?\\*{0,2}(\\d{3,4})(?:\\s*[·,]\\s*\\*{0,2}(\\d{3,4})\\*{0,2}){0,3}\\*{0,2}\\s*(?:에서|부터|에)(?![가-힣])`, 'g');
   // 389: 방향 표지 뒤에 **닫는다는 뜻의 말**이 와야 "어느 묶음에서 닫는다" 는 주장이다 —
   //      그러지 않으면 "남은 1개는 … 322~325 에서 흉내 서버 빌드로" 같은 평범한 글이 걸린다
   //      (기준선에서 재며 내가 만든 거짓 경보다). `미반영` 칸(`미반영 — **387**`)은 그 자체가
@@ -2125,7 +2151,7 @@ function reflectBatchProblems(rel, text, newest, seen = new Set()) {
     for (const re of [BOLD, PLAIN]) {
       for (const m of line.matchAll(re)) {
         const tail = line.slice(m.index + m[0].length, m.index + m[0].length + 16);
-        const strong = /미반영|TODO|다음 묶음/.test(m[0]);
+        const strong = /미반영|TODO|다음 묶음|보류|미처리|못 닫은|못 고친/.test(m[0]);
         if (!strong && !CLOSE.test(tail)) continue;
         // 389: 인용은 **시작과 끝 양쪽**을 본다 — 리뷰 기록은 "아직·예정·… 을 모아 보고 `**386·387** 에서`"
         //      처럼 **트리거는 밖, 수는 백틱 안**에 두고 인용한다(내가 그 글을 쓰자마자 거짓 경보가 났다).
@@ -2921,7 +2947,7 @@ function serverTestClaims(text, rel) {
   let claims389 = 0;
   for (const rel of CURRENT_DOCS) {
     if (!fs.existsSync(path.join(ROOT, rel))) continue;
-    const found = reviewSumProblems(rel, hiddenBlanked(read(rel)));
+    const found = reviewSumProblems(rel, hiddenBlanked(read(rel)), read(ROADMAP));
     claims389 += found.length;
     for (const p of found) problems.push(p);
   }
@@ -2951,6 +2977,9 @@ function serverTestClaims(text, rel) {
   if (claimed387.size === 0) {
     const anyDone = docs387.some(rel => fs.existsSync(path.join(ROOT, rel)) && /반영 완료|전부 반영/.test(read(rel)));
     if (!anyDone) problems.push(`㉔ 가 열린 상태 주장을 한 개도 찾지 못했다 — 리뷰 기록에 "반영 완료" 도 열린 항목도 없다(389)`);
+    // 396(리뷰 M-1): 바닥이 **글자 하나**("반영 완료")로 충족되는 것을 숨기지 않는다 — 그때
+    //      이 검사는 아무것도 대조하지 않고 있다는 사실을 눈에 띄게 찍는다.
+    else console.log('[check-docs-claims] ㉔ 대조한 주장 0개 — 지금 이 검사는 아무것도 보고 있지 않다(리뷰 기록이 "반영 완료" 로 적혀 있어 통과)');
   }
 }
 
@@ -3005,7 +3034,9 @@ function serverTestClaims(text, rel) {
       const hostLine = text.slice(lineStart, lineEnd);
       const before = text.slice(Math.max(0, m.index - 90), m.index);
       if (!/Playwright|playwright|E2E|e2e|스펙|조각|shard|테스트/.test(hostLine)) { skipped389.push(`${m[0].trim()}(주제 밖)`); continue; }
-      if (/\d{2}-\d{2} \d{2}:\d{2}/.test(before)) { skipped389.push(`${m[0].trim()}(시각 박힌 과거 실행)`); continue; }
+      // 396(리뷰 L-6): 과거 실행 판정도 **그 줄 전체**를 본다 — 앞 90자만 보면 그 수를 시각이
+      //      박힌 줄의 **뒤쪽**으로 옮기는 순간 조용히 대조 밖이 된다(주제어와 같은 기준으로 맞춘다).
+      if (/\d{2}-\d{2} \d{2}:\d{2}/.test(hostLine)) { skipped389.push(`${m[0].trim()}(시각 박힌 과거 실행)`); continue; }
       pairs387.push({ rel, raw: m[0], sum: Number(m[1]) + Number(m[2] ?? m[3]) });
     }
   }
@@ -3069,7 +3100,10 @@ function serverTestClaims(text, rel) {
     //      있고 **CI 에서는 훅이 필요 없다**(머지 관문이 곧 CI 다). 389 는 그 자리를 "기록 문제"로
     //      신고해 `0c109fb` 의 client-ci 를 빨갛게 만들었다 — 내가 만든 검사가 관문을 멈춘 것이다.
     //      CI·`.git` 없는 환경에서는 **건너뛴 사실을 찍고** 넘어간다(⑮·㉖ 와 같은 규약).
-    const onCi = Boolean(process.env.CI);
+    // 396(리뷰 L-4): `Boolean(process.env.CI)` 는 `CI=false`·`CI=0` 에서도 참이다 — 끄려고 적은
+    //      값 때문에 검사가 꺼지면 안 된다(건너뜀 줄은 찍히지만 뜻이 거꾸로다).
+    const ciEnv = String(process.env.CI || '').trim().toLowerCase();
+    const onCi = ciEnv !== '' && ciEnv !== 'false' && ciEnv !== '0';
     const hasGit = fs.existsSync(path.join(ROOT, '.git'));
     if (onCi || !hasGit) {
       console.log(`[check-docs-claims] ㉓ 건너뜀 — ${onCi ? 'CI 러너' : 'git 없는 사본'}에서는 훅 배선을 보지 않습니다(개발자 PC 전용 확인)`);

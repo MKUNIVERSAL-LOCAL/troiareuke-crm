@@ -29,14 +29,20 @@ import { isCore } from './core-lock.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
-// 라벨은 플래그 **값이 아닌** 첫 숫자 인자 — `--base 1234567 281` 에서 sha 를 라벨로 집던 것 (281, 리뷰 L-5)
-const label = (() => {
-  for (let i = 0; i < argv.length; i++) {
+// 396(388~392 리뷰 L-3): **위치 인자를 한 곳에서만 센다**. 390 은 라벨 경고를 argv 전체로
+//      판정해, `--out 3` 처럼 **옵션 값이 숫자**면 경고가 묻히고 라벨은 날짜로 갔다(두 곳에서
+//      따로 세는 것은 이 저장소가 반복해 고쳐 온 모양이다).
+const positional = (() => {
+  const out = [];
+  for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--base' || argv[i] === '--out') { i += 1; continue; }
-    if (/^\d+$/.test(argv[i])) return argv[i];
+    if (argv[i].startsWith('-')) continue;
+    out.push(argv[i]);
   }
-  return new Date().toISOString().slice(0, 10);
+  return out;
 })();
+// 라벨은 플래그 **값이 아닌** 첫 숫자 위치 인자 — `--base 1234567 281` 에서 sha 를 라벨로 집던 것 (281, 리뷰 L-5)
+const label = positional.find(a => /^\d+$/.test(a)) || new Date().toISOString().slice(0, 10);
 const noSmoke = argv.includes('--no-smoke');
 // 모르는 인자를 받으면 **그냥 전체 게이트를 시작하지 않는다** — 리뷰어가 `--help` 를 줬다가
 // 앱·e2e 빌드가 돌았다(메모리 규칙상 돌리지 말아야 할 단계다) (281, 리뷰 L-5)
@@ -54,12 +60,6 @@ if (argv.includes('--help') || argv.includes('-h')) { process.stdout.write(USAGE
   //      380 에서 그 때문에 `gate380.log` 가 `--no-smoke` 실행이 되고 전체 실행은 날짜 로그로
   //      갔다("380 의 로그" 를 찾는 다음 세션이 다른 실행을 본다). 384 에서 또 겪었다 —
   //      `384b` 를 주고 돌렸더니 날짜 로그로 갔다. 이제 **그 자리에서 거절**한다.
-  const positional = [];
-  for (let i = 0; i < argv.length; i += 1) {
-    if (argv[i] === '--base' || argv[i] === '--out') { i += 1; continue; }
-    if (argv[i].startsWith('-')) continue;
-    positional.push(argv[i]);
-  }
   const badLabel = positional.filter(a => !/^\d+$/.test(a));
   if (badLabel.length > 0) { process.stderr.write(`묶음 번호는 숫자여야 합니다(받은 값: ${badLabel.join(', ')}) — 숫자가 아니면 로그가 날짜 이름으로 흘러가 어느 실행인지 알 수 없습니다(385)\n${USAGE}\n`); process.exit(2); }
   if (positional.length > 1) { process.stderr.write(`묶음 번호는 하나만 주세요(받은 값: ${positional.join(', ')})\n${USAGE}\n`); process.exit(2); }
@@ -73,7 +73,7 @@ const outDir = path.resolve(ROOT, outAt >= 0 && argv[outAt + 1] ? argv[outAt + 1
 //      여전히 날짜 이름으로 간다 — 380 사고의 실제 원인이 그것이었다(전체 실행이 날짜 로그로
 //      가고 `gate380.log` 는 `--no-smoke` 실행이 됐다). `npm run gate:light` 가 라벨 없이
 //      부르므로 거절하지는 않고, **어느 파일에 적히는지 눈에 띄게 알린다**.
-if (!argv.some(a => /^\d+$/.test(a))) {
+if (positional.length === 0) {
   process.stdout.write(`⚠ 묶음 번호를 주지 않았습니다 — 로그가 .gate/gate${label}.log(날짜 이름)로 갑니다. 기록에는 이 파일 이름을 적으세요(390).\n`);
 }
 fs.mkdirSync(outDir, { recursive: true });
