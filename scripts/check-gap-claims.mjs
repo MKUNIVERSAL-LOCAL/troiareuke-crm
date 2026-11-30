@@ -103,10 +103,15 @@ function verifiable(done, specExists) {
  * 자리를 지키려고 **같은 길이의 공백**으로 바꾼다(앞을 되읽는 과거 표시 검사가 밀리지 않게).
  * 한계: 진짜 주장을 코드로 감싸 적으면 ⑨ 가 비켜 간다 — 목록은 끝이 없다(378 의 교훈).
  */
-function hiddenForClaims(md) {
+/**
+ * 펜스 줄과 그 안의 줄을 **같은 길이의 공백**으로 — 자리(인덱스)를 지키며 가린다.
+ * 414(410~413 리뷰 L-2): ⑦ 는 펜스를 가리지 않아 8절 본문의 예시 제목(```markdown ## 9. …```)이
+ *      절을 끊었고, 그 뒤의 유령 항목을 한 개도 보지 않았다(리뷰가 실측).
+ */
+function blankFences(md) {
   const out = [];
   let fence = null; // { ch, len }
-  for (const line of md.split('\n')) {
+  for (const line of md.split(String.fromCharCode(10))) {
     const m = /^\s*(`{3,}|~{3,})/.exec(line);
     if (m) {
       const ch = m[1][0], len = m[1].length;
@@ -115,9 +120,31 @@ function hiddenForClaims(md) {
       out.push(' '.repeat(line.length));
       continue;
     }
-    out.push(fence === null ? line.replace(/`[^`\n]*`/g, s => ' '.repeat(s.length)) : ' '.repeat(line.length));
+    out.push(fence === null ? line : ' '.repeat(line.length));
   }
-  return out.join('\n');
+  return out.join(String.fromCharCode(10));
+}
+
+/**
+ * 절 본문 — 제목 `head` 부터 **그 절의 하위가 아닌 다음 제목** 앞까지. 없으면 null.
+ * 384·405·406·413 이 ⑦ 에서 네 번 고친 자르기인데, 412 가 ⑩ 을 새로 넣으면서 `slice(at9)`
+ * **문서 끝까지** 로 같은 결함을 되살렸다(410~413 리뷰 H-2: 10절의 표 행이 9절 합에 섞여 거짓
+ * 경보가 났다). 한 자를 두 검사가 함께 쓰게 모은다 — 다음에 고칠 자리가 하나다.
+ * `num` 은 그 절의 번호(`8`·`9`·`9-2`)이고, **그 번호로 시작하는 하위 제목은 끊지 않는다**
+ * (`### 8-1.` 은 8절 안, `### 9-2.` 는 9절 안).
+ * 한계: setext 제목(`9. 공수` + 밑줄 `---`)은 끊지 못한다 — 이 문서는 `#` 제목만 쓴다(378).
+ */
+function sectionBody(md, head, num) {
+  const at = md.indexOf(head);
+  if (at < 0) return null;
+  const cut = new RegExp('^#{2,6}(?!#)[ \\t]*(?=\\S)(?!' + num + '[-.\\s])', 'm');
+  return blankFences(md).slice(at).split(cut)[0];
+}
+
+function hiddenForClaims(md) {
+  // 414: 펜스 셈은 `blankFences` 한 벌만 둔다 — 여기 있던 같은 걸음을 지웠다.
+  return blankFences(md).split(String.fromCharCode(10))
+    .map(l => l.replace(/`[^`\n]*`/g, s => ' '.repeat(s.length))).join(String.fromCharCode(10));
 }
 
 /**
@@ -145,17 +172,29 @@ function pastMark(text, at) {
  */
 function effortSumProblems(gap) {
   const out = [];
-  const at9 = gap.indexOf("## 9.");
-  if (at9 < 0) return out; // 9절이 없으면 이 검사는 해당 없음(있다가 사라지면 ⑪ 이 말한다)
-  const sec = gap.slice(at9);
+  // 414(410~413 리뷰 H-2): 412 는 `gap.slice(at9)` 로 **문서 끝까지** 보면서 "9절" 이라고 적었고,
+  //      9절이 사라지면 `return out` 으로 **조용히** 통과하면서 "있다가 사라지면 ⑪ 이 말한다" 라는
+  //      주석을 달았다 — **⑪ 은 이 파일에 없다**(리뷰가 grep 으로 확인). 둘 다 고친다:
+  //      ① 절 자르기를 ⑦ 와 같은 `sectionBody` 로, ② 9절이 없으면 **신고**로.
+  const sec = sectionBody(gap, '## 9.', '9');
+  if (sec === null) {
+    out.push(`${GAP}: 공수 산정 절(\`## 9.\`)을 찾지 못했다 — ⑩ 이 공수 산수를 한 번도 대조하지 않는다(제목을 바꿨는가?, 414)`);
+    return out;
+  }
   const num = s2 => { const m = /\*\*(\d+)\+?\*\*/.exec(s2); return m ? Number(m[1]) : null; };
   const decl = re => { const m = re.exec(sec); return m ? Number(m[1]) : null; };
-  const d91 = decl(/9-1\.[^\n]*합 \*\*(\d+)단위\*\*/);
-  const d92 = decl(/9-2\.[^\n]*합 \*\*(\d+)단위\*\*/);
+  // 414(리뷰 L-4): 선언을 아무 줄에서나 읽어, 9절 안에 닮은 문장이 한 줄 생기면 엉뚱한 수를
+  //      선언으로 집었다. **하위 절 제목 줄**(`### 9-1. … 합 **22단위**`)에서만 읽는다.
+  const d91 = decl(/^#{2,6}[ \t]*9-1\.[^\n]*합 \*\*(\d+)단위\*\*/m);
+  const d92 = decl(/^#{2,6}[ \t]*9-2\.[^\n]*합 \*\*(\d+)단위\*\*/m);
   const dTotal = decl(/합 \*\*(\d+)단위 \+ 되돌림/);
   // 9-2 표: `| A-2 | 이름 | **2** | 근거 |`
+  // 414(리뷰 L-5): 두 표를 **같은 9절 전체**에서 훑어, 9-2 에 코드 없는 소계 행 한 줄이 생기면
+  //      그 수가 9-3 합에 섞였다(거짓 경보). 각자의 하위 절에서만 센다.
+  const sec92 = sectionBody(gap, '### 9-2.', '9-2') ?? sec;
+  const sec93 = sectionBody(gap, '### 9-3.', '9-3') ?? sec;
   let sum92 = 0, rows92 = 0;
-  for (const line of sec.split(/\r?\n/)) {
+  for (const line of sec92.split(/\r?\n/)) {
     const m = /^\|\s*([A-Z]-\d+)\s*\|[^|]*\|([^|]*)\|/.exec(line);
     if (!m) continue;
     const v = num(m[2]);
@@ -164,7 +203,7 @@ function effortSumProblems(gap) {
   }
   // 9-3 표: 마지막 칸이 `**24단위**`
   let sum93 = 0, rows93 = 0;
-  for (const line of sec.split(/\r?\n/)) {
+  for (const line of sec93.split(/\r?\n/)) {
     if (!/^\|/.test(line) || /^\|\s*[A-Z]-\d+/.test(line)) continue;
     const m = /\*\*(\d+)단위\*\*/.exec(line);
     if (!m) continue;
@@ -181,6 +220,7 @@ function effortSumProblems(gap) {
   if (sum92 !== d92) out.push(`${GAP}: 9-2 가 "산정 합 **${d92}단위**" 라고 적었는데 그 표의 수를 더하면 **${sum92}** 이다(${rows92}행) — 손으로 적지 말고 더한 값을 적으세요(412)`);
   if (d91 + d92 !== dTotal) out.push(`${GAP}: 전체 합이 "**${dTotal}단위**" 인데 9-1(${d91}) + 9-2(${d92}) = **${d91 + d92}** 다 — 세 수가 서로 맞지 않는다(412)`);
   if (sum93 !== dTotal) out.push(`${GAP}: 9-3 표의 행을 더하면 **${sum93}단위**(${rows93}행)인데 전체 합은 **${dTotal}단위** 다 — 어느 줄이 어느 행에도 없는지 보세요(405 에서 세 줄이 빠져 있었다, 412)`);
+  out.total = dTotal;
   return out;
 }
 function checkGap({ gap, roadmap, pkg, hasServerTests, specExists, scriptExists, fileExists, claimDocs = [], log = () => {} }) {
@@ -339,8 +379,10 @@ function checkGap({ gap, roadmap, pkg, hasServerTests, specExists, scriptExists,
     //      `### 8-1.`(8절의 하위 제목)을 **8절 밖으로 끊어** 버렸다. 6단까지 보고, 탭을 먹고, `8-1` 도
     //      8절 안으로 남긴다. **한계**: setext 제목(`9. 공수` + 밑줄 `---`)은 끊지 못한다 — 이 문서는
     //      `#` 제목만 쓰고, 목록은 끝이 없다(378 의 교훈).
-    const sec8 = gap.slice(at8).split(/^#{2,6}(?!#)[ \t]*(?=\S)(?!8[-.\s])/m)[0];
-    for (const line of sec8.split(/\r?\n/)) {
+    //      414(410~413 리뷰 L-2·H-2): 자르기를 `sectionBody` 로 모았다 — 펜스를 가리고(8절 본문의
+    //      예시 제목이 절을 끊던 자리), ⑩ 이 같은 자를 쓰게 한다.
+    const sec8 = sectionBody(gap, '## 8.', '8');
+    for (const line of (sec8 ?? "").split(/\r?\n/)) {
       if (/OWNER-APPROVAL|승인 필요/.test(line)) continue;
       for (const m of line.matchAll(/\b([A-Z]-\d+)\b/g)) {
         if (!codes.has(m[1])) problems.push(`${GAP}: 요약(8절)이 ${m[1]} 을 가리키는데 표에 그 항목이 없다`);
@@ -351,11 +393,9 @@ function checkGap({ gap, roadmap, pkg, hasServerTests, specExists, scriptExists,
   // ⑩ 9절 공수 산수 (412)
   {
     const found = effortSumProblems(gap);
-    const at9 = gap.indexOf('## 9.');
-    if (at9 >= 0) {
-      const m = /합 \*\*(\d+)단위 \+ 되돌림/.exec(gap.slice(at9));
-      log(`⑩ 9절 공수 산수 — 전체 ${m ? m[1] : '?'}단위 · 어긋남 ${found.length}건`);
-    }
+    // 414(리뷰 L-4·H-2): 로그가 선언 정규식을 **다시** 돌려(`at9` 도 두 번 계산) 검사와 다른 수를
+    //      찍을 수 있었고, 9절이 없으면 **한 줄도 찍지 않아** 조용히 잠들었다(364 의 교훈).
+    log(`⑩ 9절 공수 산수 — 전체 ${found.total ?? '?'}단위 · 어긋남 ${found.length}건`);
     for (const p of found) problems.push(p);
   }
   if (!pkg) problems.push('package.json 을 읽지 못했다');
@@ -493,9 +533,21 @@ function selftest() {
   // 406(403~405 리뷰 M-4·L-1·L-2): 405 의 덫 둘 중 하나는 기존 덫과 **같은 경로**였고(중복),
   //      다른 하나에는 **무동작 replace** 가 끼어 있었다. 제목 모양을 네 가지로 바꿔 심어
   //      "8절 뒤의 절은 ⑦ 밖" 을 모양마다 확인한다 — `### 9.` 에서 거짓 경보가 돌아오던 자리다.
-  for (const head of ['## 9.', '### 9.', '##9.', '## 10.', '#### 9.', '##\t9.']) {
-    const extra = `\n\n${head} 공수\n\n| 막는 것 | 줄 |\n|---|---|\n| **B-2 서버 승인** | A-4 |\n`;
-    ok(`8절 뒤의 절은 ⑦ 밖이다 — ${head}`, !with_({ gap: base.gap + extra }).some(p => /요약\(8절\)/.test(p)));
+  // 414(410~413 리뷰 H-1): 413 까지 이 덫 여섯은 가짜 절을 **문서 끝**(= 실제 9절 뒤)에 붙이고
+  //      거기 적은 코드도 실재(B-2·A-4)여서, **자르기가 아예 안 돌아도 전부 통과**했다 — 413 이
+  //      고친 두 결함(`#### 9.` 4단·탭)이 그래서 덫 없이 지나갔다(리뷰가 변이로 실측). 406 이
+  //      바로 아래 하위 제목 덫에만 적용한 교훈("문서 끝에 붙이면 9절 뒤가 된다")을 여기에도 쓴다:
+  //      **9절 앞에 끼워 넣고 유령 코드**(표에 없는 Z-8x)를 두어, 제목이 끊기지 않으면 그 유령이
+  //      8절 안으로 들어와 ⑦ 가 신고하게 만든다. 5·6단도 더했다(리뷰 L-8).
+  {
+    const i9 = base.gap.indexOf(String.fromCharCode(10) + '## 9.');
+    const shapes = ['## 9.', '### 9.', '##9.', '## 10.', '#### 9.', '##### 9.', '###### 9.', '##\t9.'];
+    shapes.forEach((head, i) => {
+      const ghost = `Z-8${i}`;
+      const extra = `\n\n${head} 공수\n\n- ${ghost} 다음 절의 유령\n`;
+      const gap = i9 >= 0 ? base.gap.slice(0, i9) + extra + base.gap.slice(i9) : base.gap + extra;
+      ok(`8절 뒤의 절은 ⑦ 밖이다 — ${JSON.stringify(head)}`, !with_({ gap }).some(p => p.includes(ghost)));
+    });
   }
   // 8절의 **하위** 제목은 8절 안으로 남는다 — 요약을 쪼개 적어도 ⑦ 가 계속 본다
   // 8절의 **하위** 제목은 8절 안으로 남는다 — 9절 **앞에** 끼워 넣어 확인한다(문서 끝에 붙이면 9절 뒤가 된다)
@@ -507,6 +559,37 @@ function selftest() {
     const sub2 = String.fromCharCode(10,10) + '### 8-1. 더 보기' + String.fromCharCode(10,10) + '- Z-97 무언가' + String.fromCharCode(10);
     const withSub2 = i9 >= 0 ? base.gap.slice(0, i9) + sub2 + base.gap.slice(i9) : base.gap + sub2;
     bite('8-1 꼴 하위 제목도 8절 안이다', { gap: withSub2 }, /요약\(8절\)이 Z-97/);
+  }
+  // 414(리뷰 L-2): 8절 본문의 **펜스 안 예시 제목**이 절을 끊어, 그 뒤의 유령을 못 보던 자리
+  {
+    const i9 = base.gap.indexOf(String.fromCharCode(10) + '## 9.');
+    const fenced = String.fromCharCode(10,10) + '```markdown' + String.fromCharCode(10) + '## 9. 예시 제목'
+      + String.fromCharCode(10) + '```' + String.fromCharCode(10,10) + '- Z-94 펜스 뒤의 유령' + String.fromCharCode(10);
+    const withFence = i9 >= 0 ? base.gap.slice(0, i9) + fenced + base.gap.slice(i9) : base.gap + fenced;
+    bite('펜스 안 예시 제목은 8절을 끊지 않는다', { gap: withFence }, /요약\(8절\)이 Z-94/);
+  }
+  // 414(리뷰 H-2·L-5·M-5): ⑩ 의 범위와 바닥
+  {
+    const tail9 = '\n\n## 10. 부록\n\n| # | 항목 | 산정 | 근거 |\n|---|---|---|---|\n| A-4 | 부록 | **99** | 없음 |\n';
+    ok('10절의 산정 행은 9절 합에 안 섞인다', !with_({ gap: base.gap + tail9 }).some(p => /9-2 가 "산정 합/.test(p)));
+    const tail10 = '\n\n## 10. 부록\n\n| 막는 것 | 줄 | 공수 |\n|---|---|---|\n| 부록 | 없음 | **99단위** |\n';
+    ok('10절의 단위 줄은 9-3 합에 안 섞인다', !with_({ gap: base.gap + tail10 }).some(p => /9-3 표의 행을 더하면/.test(p)));
+    const i9 = base.gap.indexOf('## 9.');
+    bite('9절이 사라지면 ⑩ 이 운다', { gap: base.gap.slice(0, i9) }, /공수 산정 절/);
+    bite('9절 제목만 바꿔도 ⑩ 이 운다', { gap: base.gap.replace('## 9. ', '## 9장 ') }, /공수 산정 절/);
+    const i92 = base.gap.indexOf('### 9-2.'), i93 = base.gap.indexOf('### 9-3.');
+    const gutted = base.gap.slice(0, i92) + base.gap.slice(i92, i93).replace(/^\|.*$/gm, '') + base.gap.slice(i93);
+    bite('9-2 표를 읽지 못하면 ⑩ 이 운다', { gap: gutted }, /9-2 0행/);
+    const subtotalRow = '| 소계 | — | **30단위** | 참고 |' + String.fromCharCode(10);
+    const withSubtotal = i93 >= 0 ? base.gap.slice(0, i93) + subtotalRow + String.fromCharCode(10) + base.gap.slice(i93) : base.gap;
+    ok('9-2 안의 소계 줄은 9-3 합에 안 섞인다', !with_({ gap: withSubtotal }).some(p => /9-3 표의 행을 더하면/.test(p)));
+  }
+  // 414: ⑩ 의 로그가 **읽은 전체 수**를 찍는지 — 검사와 다른 경로로 수를 구하면(412 가 그랬다)
+  //      로그와 검사가 어긋나고, 아무 수도 못 읽으면 조용히 잠든다(364).
+  {
+    const said = [];
+    checkGap({ ...base, log: l => said.push(l) });
+    ok('⑩ 이 읽은 전체 공수를 말한다', said.some(l => /⑩ .*전체 \d+단위/.test(l)));
   }
   // 410(406~408 리뷰 M-2): 8절 제목 이름만 바꾸면 ⑦ 가 통째로 꺼지던 조용한 구멍
   bite('8절 제목이 사라지면 신고한다', { gap: base.gap.replace('## 8. ', '## 8장 ') }, /우선순위 요약 절.*찾지 못했다/);
