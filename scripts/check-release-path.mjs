@@ -23,7 +23,8 @@
  * 하지 않는 것: 실제 릴리스 단계 실행(빌드·게시·NAS)·네트워크. `--dry-run` 과 존재 확인뿐이다.
  *
  * 한계(415): 주석 지우기는 **정규식 리터럴을 앞 글자로 짐작**한다 — `return /…/` 처럼 **낱말 뒤의**
- *   정규식은 나누기로 본다(그 안에 `//` 가 있으면 그 줄의 나머지를 주석으로 읽는다). 러너에는 그런
+ *   정규식은 나누기로 본다(그 안에 `//` 가 있으면 그 줄의 나머지를 주석으로 읽는다). **`)` 뒤의 정규식**
+ *   도 같고(418, 414~416 리뷰 L-1), **닫히지 않은 문자열** 뒤에서는 반대로 주석이 지워지지 않는다. 러너에는 그런
  *   자리가 없다. 일부러 쪼개 숨기는 꼴(`'npm' + '.cmd'`)도 그대로 한계다.
  *
  * `--selftest` 는 아래 덫으로 검사가 정말 무는지 본다.
@@ -192,13 +193,18 @@ function pathProblems({ src, scriptExists, fileExists, steps, spawnWorks, ranDry
   return out;
 }
 
-function liveInputs() {
+function runDryRun() {
+  return execFileSync('node', [path.join('scripts', 'release-run.mjs'), '--dry-run'], { cwd: ROOT, encoding: 'utf8' });
+}
+// 418(414~416 리뷰 L-4): `ranDryRun = false` 를 catch 에서 지워도 **덫이 하나도 울지 않았다** —
+//      415 가 L-6 으로 고친 바로 그 오진(실패를 "성공했지만 문구가 바뀌었다" 로 신고)이 한 단 위에서
+//      그대로 가능했다. 실행을 주입할 수 있게 떼어내 selftest 가 **실패하는 러너**를 흉내 낸다.
+function liveInputs(dryRun = runDryRun) {
   const pkg = JSON.parse(read('package.json'));
-  // ① 단계 목록 — `--dry-run` 은 아무것도 바꾸지 않는다(러너 머리말에 그렇게 적혀 있고 실측으로 확인했다)
   let steps = null;
   let ranDryRun = true;
   try {
-    const out = execFileSync('node', [path.join('scripts', 'release-run.mjs'), '--dry-run'], { cwd: ROOT, encoding: 'utf8' });
+    const out = dryRun();
     const m = /단계 (\d+)개/.exec(out);
     steps = m ? Number(m[1]) : null;
   } catch { steps = null; ranDryRun = false; }
@@ -254,10 +260,23 @@ function selftest() {
     ok('문자열 안의 블록 주석 기호에 속지 않는다', cmdLiterals(blockish).length === 1);
     const ghost = `const u = ${q}see https://x${q}; const dead = () => npm(GHOST);`;
     bite('URL 과 같은 줄의 변수 인자도 드러난다', { src: base.src + String.fromCharCode(10) + ghost }, /호출이 \d+곳인데 이름을 읽은 것은/);
-    ok('정규식 리터럴 안은 그대로 둔다', stripComments(`const re = /a\\/\\/b/; const p = ${q}./npm.cmd${q};`).includes(q + './npm.cmd' + q));
+    // 418(414~416 리뷰 H-1): 415 가 센 다섯 덫 중 이 자리는 **헛돌았다** — 입력이
+    //      `/a\/\/b/` 로 슬래시가 escape 되어 **`//` 가 한 번도 나오지 않아**, 정규식 가지를 통째로
+    //      지워도(또는 `REGEX_AFTER` 를 비워도) 결과가 글자까지 같았다(리뷰가 변이로 실측).
+    //      이 저장소가 **다섯 번째로** 반복한 "절대 실패할 수 없는 덫" 이다. **진짜로 `//` 가 들어간**
+    //      정규식 두 모양으로 바꾼다 — 둘 다 정규식 가지를 지우면 그 줄의 뒤가 주석으로 먹힌다.
+    ok('정규식 안의 // 에 속지 않는다(글자 모둠)', cmdLiterals(`const re = /[//]/; const p = ${q}./npm.cmd${q};`).length === 1);
+    ok('정규식 안의 /* 에 속지 않는다', cmdLiterals(`const re = /[/*]/; const p = ${q}./npm.cmd${q};`).length === 1);
   }
   // 415(리뷰 L-6): 호출부가 `ranDryRun` 을 빠뜨리면 **모른다고** 말한다(전에는 "성공했다" 로 보았다)
   bite('돌렸는지 모르면 그렇게 말한다', { steps: null, ranDryRun: undefined }, /돌렸는지조차 알 수 없다/);
+  // 418(리뷰 L-4): 러너가 **실패하면** liveInputs 가 그 사실을 들고 와야 한다(그래야 ① 이 두 말을 가른다)
+  const failed = liveInputs(() => { throw new Error('러너가 죽었다'); });
+  ok('러너가 죽으면 ranDryRun 이 false 다', failed.ranDryRun === false && failed.steps === null);
+  ok('그 입력으로 ① 이 "실패했다" 를 말한다', pathProblems(failed).some(p => /--dry-run 이 \*\*실패했다\*\*/.test(p)));
+  // 418(리뷰 L-5): ⑥ 은 **주석을 지운 글**에서 헬퍼 줄을 읽어야 한다 — 주석 처리된 옛 줄이 먼저 걸리면
+  //      셸 없이 띄우는 지금 줄을 "셸 경유" 로 읽고 통과시킨다(그 자리에 덫이 없었다).
+  ok('주석 처리된 헬퍼 줄에 속지 않는다', npmHelperShape('// const npm = s => run(`npm run ${s}`, undefined, { shell: true });' + String.fromCharCode(10) + 'const npm = s => run([s]);' + String.fromCharCode(10)).shell === false);
   ok('지금 릴리스 경로는 통과', with_({}).length === 0 || (console.error(with_({}).join('\n')), false));
 
   console.log(`[check-release-path] selftest OK — 덫 ${traps}종(**이 수는 세어서 찍는다** — 손으로 적지 말 것, 366 리뷰 H-3)`);

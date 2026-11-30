@@ -184,11 +184,18 @@ function pastMark(text, at) {
  * 얕은 복제(CI 의 `actions/checkout` 기본값)에는 그 커밋이 없다 — 그때는 `null` 을 돌려주고
  * ⑪ 이 **찍기만** 한다(환경 차이는 찍고, 기록 문제만 신고한다).
  */
-function measureBatchMinutes(roadmap) {
+// 418(414~416 리뷰 H-3): 416 은 세 가지 전혀 다른 고장(git 못 돌림 · 해시 0개 · 표본 적음)을
+//      **글자까지 같은 한 문장**으로 말하고, 측정 함수 자체에는 덫이 **0개**였다(리뷰가 변이로
+//      실측: 바닥을 100000 으로 올려도 selftest 통과). 414 가 ⑦ 에서 고친 "조용한 잠" 을 416 이
+//      새 검사에 다시 만든 것이다. **이유를 나눠 돌려주고**, git 호출을 주입해 덫을 박는다.
+function gitLogOnce() {
+  return execFileSync('git', ['log', '--name-only', '--format=%x01%H %ct'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+}
+function measureBatchMinutes(roadmap, gitLog = gitLogOnce) {
   let out;
   try {
-    out = execFileSync('git', ['log', '--name-only', '--format=%x01%H %ct'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
-  } catch { return null; }
+    out = gitLog();
+  } catch { return { kind: 'no-git' }; }
   const time = new Map(), impl = new Map();
   for (const chunk of out.split(String.fromCharCode(1)).slice(1)) {
     const nl = chunk.indexOf(String.fromCharCode(10));
@@ -209,6 +216,7 @@ function measureBatchMinutes(roadmap) {
     const full = short.get(h[1].slice(0, 7));
     if (full) rows.push({ n: Number(m[1]), sha: full });
   }
+  if (rows.length === 0) return { kind: 'no-hashes' };
   rows.sort((a, b) => a.n - b.n);
   const mins = [];
   for (let i = 1; i < rows.length; i += 1) {
@@ -218,10 +226,10 @@ function measureBatchMinutes(roadmap) {
     if (min <= 0 || min > 180) continue;
     if (impl.get(cur.sha)) mins.push(min);
   }
-  if (mins.length < 30) return null; // 너무 적으면 "쟀다" 고 말할 수 없다(얕은 복제·새 저장소)
+  if (mins.length < 30) return { kind: 'too-few', n: mins.length }; // 표본이 적으면 "쟀다" 고 말할 수 없다
   mins.sort((a, b) => a - b);
   const q = p => mins[Math.min(mins.length - 1, Math.floor(mins.length * p))];
-  return { n: mins.length, median: Math.round(q(0.5)), p90: Math.round(q(0.9)) };
+  return { kind: 'ok', n: mins.length, median: Math.round(q(0.5)), p90: Math.round(q(0.9)) };
 }
 
 /**
@@ -246,8 +254,17 @@ function unitClaimProblems(gap, measured, log) {
     out.push(`${GAP}: 9-4 에서 "구현 묶음 중앙 **N분**" 또는 "9할 **N분**" 을 읽지 못했다 — ⑪ 이 아무것도 대조하지 않는다(416)`);
     return out;
   }
-  if (!measured) {
-    log(`⑪ 단위 실측 — 이 작업 트리에서는 **재지 못했다**(얕은 복제인가?) · 적힌 수 중앙 ${mid[1]}분 · 9할 ${p90[1]}분`);
+  // 418(리뷰 H-3): 못 잰 이유를 나눠 적는다. **CI 는 `fetch-depth: 0` 이라 실제로 재고 있다**
+  //      (리뷰가 워크플로를 읽어 확인) — 그러므로 "CI 라서 못 잰다" 는 면제는 이 저장소에 없다.
+  if (!measured || measured.kind !== 'ok') {
+    const why = !measured ? '호출부가 측정을 넘기지 않았다' : {
+      'no-git': 'git 을 돌릴 수 없었다(이 작업 트리에 git 이 없는가?)',
+      'no-hashes': '로드맵에서 `커밋 <hash>` 를 한 개도 읽지 못했다',
+    }[measured.kind] ?? `구현 묶음 표본이 ${measured.n}개뿐이다(30개 미만 — 얕은 복제인가?)`;
+    log(`⑪ 단위 실측 — **재지 못했다**: ${why} · 적힌 수 중앙 ${mid[1]}분 · 9할 ${p90[1]}분`);
+    if (measured?.kind === 'no-hashes') {
+      out.push(`${GAP}: 묶음 줄의 커밋 해시를 한 개도 읽지 못해 ⑪ 이 1단위를 재지 못했다 — 9절의 시간·영업일이 그 수에 걸려 있다(418)`);
+    }
     return out;
   }
   log(`⑪ 단위 실측 — 구현 묶음 ${measured.n}개 · 중앙 ${measured.median}분(적힘 ${mid[1]}) · 9할 ${measured.p90}분(적힘 ${p90[1]})`);
@@ -676,16 +693,61 @@ function selftest() {
     const subtotalRow = '| 소계 | — | **30단위** | 참고 |' + String.fromCharCode(10);
     const withSubtotal = i93 >= 0 ? base.gap.slice(0, i93) + subtotalRow + String.fromCharCode(10) + base.gap.slice(i93) : base.gap;
     ok('9-2 안의 소계 줄은 9-3 합에 안 섞인다', !with_({ gap: withSubtotal }).some(p => /9-3 표의 행을 더하면/.test(p)));
+    // 418(리뷰 M-5): 414 는 "9-2·9-3 **각자의** 하위 절에서 센다" 고 적었는데 **9-2 쪽에는 덫이
+    //      없었다**(그 자르기를 지워도 selftest 통과). 9-1 에 산정 꼴 행을 심어 확인한다.
+    {
+      const i91 = base.gap.indexOf('### 9-1.');
+      const row = '| A-9 | 9-1 에 끼어든 행 | **5** | 없음 |' + String.fromCharCode(10);
+      const end91 = base.gap.indexOf('### 9-2.');
+      const withRow = i91 >= 0 && end91 > i91
+        ? base.gap.slice(0, end91) + row + String.fromCharCode(10) + base.gap.slice(end91)
+        : base.gap;
+      ok('9-1 의 산정 꼴 행은 9-2 합에 안 섞인다', !with_({ gap: withRow }).some(p => /9-2 가 "산정 합/.test(p)));
+    }
   }
   // 416: ⑪ 단위의 실측 — 9절의 시간·영업일 전부가 이 수에 걸려 있다
   {
-    const m = { n: 81, median: 32, p90: 48 };
+    const m = { kind: 'ok', n: 81, median: 32, p90: 48 }; // 덫의 입력(실측값이 아니다)
     ok('지금 9-4 의 수는 실측과 맞는다', with_({ batchMinutes: base.batchMinutes }).every(p => !/9-4 가/.test(p)));
     bite('중앙값이 틀리면 운다', { batchMinutes: { ...m, median: 75 } }, /구현 묶음 중앙 \*\*\d+분\*\*" 이라고 적었는데/);
     bite('9할 값이 틀리면 운다', { batchMinutes: { ...m, p90: 120 } }, /9할 \*\*\d+분\*\*" 이라고 적었는데/);
     bite('9-4 절이 사라지면 운다', { gap: base.gap.replace('### 9-4.', '### 9-9.'), batchMinutes: m }, /단위 실측 절/);
     bite('9-4 에서 수를 읽지 못하면 운다', { gap: base.gap.replace(/구현 묶음 중앙 \*\*\d+분\*\*/, '구현 묶음은 짧다'), batchMinutes: m }, /읽지 못했다 — ⑪ 이 아무것도 대조하지 않는다/);
-    ok('재지 못하면 신고하지 않는다(환경 차이)', with_({ batchMinutes: null }).every(p => !/9-4|단위 실측 절/.test(p)));
+    ok('git 을 못 돌리면 신고하지 않는다(환경 차이)', with_({ batchMinutes: { kind: 'no-git' } }).every(p => !/9-4|단위 실측 절/.test(p)));
+    bite('해시를 한 개도 못 읽으면 신고한다', { batchMinutes: { kind: 'no-hashes' } }, /커밋 해시를 한 개도 읽지 못해/);
+    ok('표본이 적으면 신고하지 않는다(환경 차이)', with_({ batchMinutes: { kind: 'too-few', n: 3 } }).every(p => !/9-4|단위 실측 절/.test(p)));
+    // 418(리뷰 H-3): **재는 함수 자체**에 덫을 박는다 — 416 은 비교 래퍼만 시험했다
+    {
+      const sec = 60;
+      const fake = (rowsText, log) => measureBatchMinutes(rowsText, () => log);
+      const chunk = (sha, t, files) => String.fromCharCode(1) + `${sha} ${t}` + String.fromCharCode(10) + files.join(String.fromCharCode(10)) + String.fromCharCode(10);
+      // 묶음 40개: 구현 묶음은 30분, 기록 묶음은 2분 — 구현만 세면 중앙 30분이다
+      let gitText = "", roadmapText = "";
+      for (let i = 0; i < 41; i += 1) {
+        const sha = String(1000000 + i) + String(i).padStart(2, '0'); // 앞 7자가 서로 다른 가짜 해시
+        const t = 1700000000 + i * 30 * sec;
+        gitText += chunk(sha, t, ['src/x.tsx']);
+        roadmapText += `- [x] ${500 + i} — 무언가. 커밋 ${sha.slice(0, 7)}. ` + String.fromCharCode(10);
+      }
+      const got = fake(roadmapText, gitText);
+      ok('주입한 git 출력으로 실제로 잰다', got.kind === 'ok' && got.n === 40 && got.median === 30);
+      ok('git 이 던지면 no-git', measureBatchMinutes(roadmapText, () => { throw new Error('nope'); }).kind === 'no-git');
+      ok('해시가 없으면 no-hashes', fake('- [x] 500 — 해시가 없다.' + String.fromCharCode(10), gitText).kind === 'no-hashes');
+      ok('표본이 적으면 too-few', fake(roadmapText.split(String.fromCharCode(10)).slice(0, 5).join(String.fromCharCode(10)), gitText).kind === 'too-few');
+      // 418(리뷰 H-3): **두 가지 자르기**에도 덫을 박는다 — 리뷰가 "둘 다 변이에 조용하다" 고 적었다.
+      //      ㉠ 3시간 넘는 간격은 묶음 시간이 아니라 세션 사이의 쉬는 시간이다
+      //      ㉡ 기록·가드 묶음은 "구현 묶음" 표본이 아니다
+      const extra = (sha, t, files) => chunk(sha, t, files);
+      const lastT = 1700000000 + 40 * 30 * sec;
+      const restSha = '200000041';
+      const restGit = gitText + extra(restSha, lastT + 1000 * sec, ['src/y.tsx']); // 1000분 뒤 = 쉬는 시간
+      const restRoad = roadmapText + `- [x] 541 — 쉬고 돌아왔다. 커밋 ${restSha.slice(0, 7)}. ` + String.fromCharCode(10);
+      ok('3시간 넘는 간격은 세지 않는다', fake(restRoad, restGit).n === 40);
+      const docSha = '300000041';
+      const docGit = gitText + extra(docSha, lastT + 30 * sec, ['docs/x.md']);
+      const docRoad = roadmapText + `- [x] 541 — 문서만 고쳤다. 커밋 ${docSha.slice(0, 7)}. ` + String.fromCharCode(10);
+      ok('기록·가드 묶음은 구현 표본이 아니다', fake(docRoad, docGit).n === 40);
+    }
   }
   // 414: ⑩ 의 로그가 **읽은 전체 수**를 찍는지 — 검사와 다른 경로로 수를 구하면(412 가 그랬다)
   //      로그와 검사가 어긋나고, 아무 수도 못 읽으면 조용히 잠든다(364).
