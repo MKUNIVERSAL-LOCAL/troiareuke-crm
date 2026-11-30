@@ -262,9 +262,13 @@ function checkGap({ gap, roadmap, pkg, hasServerTests, specExists, scriptExists,
   // ⑦ 요약 절의 항목 코드가 표에 있는지 — 표를 지우고 요약만 남기면 유령 계획이 된다.
   //    **승인 대기열을 가리키는 줄은 건너뛴다**: 그 줄의 `A-15`·`B-2` 는 GAP 항목이 아니라 승인 번호다
   //    (처음 짰을 때 그 둘을 "표에 없는 항목" 이라고 보고했다).
+  // 405: ⑦ 은 "요약(8절)" 이라고 말하면서 **문서 끝까지** 읽고 있었다 — 8절이 마지막 절이던 동안만
+  //      맞는 말이었다. 9절(공수 산정)을 붙이자 그 절의 `B-2`(승인 번호)를 "표에 없는 항목" 으로
+  //      신고했다 — 384 에서 ㉒ 가 겪은 것과 같은 모양이다. **8절 본문만** 읽는다.
   const at8 = gap.indexOf('## 8.');
   if (at8 >= 0) {
-    for (const line of gap.slice(at8).split(/\r?\n/)) {
+    const sec8 = gap.slice(at8).split(/^## (?!8\.)/m)[0];
+    for (const line of sec8.split(/\r?\n/)) {
       if (/OWNER-APPROVAL|승인 필요/.test(line)) continue;
       for (const m of line.matchAll(/\b([A-Z]-\d+)\b/g)) {
         if (!codes.has(m[1])) problems.push(`${GAP}: 요약(8절)이 ${m[1]} 을 가리키는데 표에 그 항목이 없다`);
@@ -403,6 +407,9 @@ function selftest() {
   okV('없는 스펙 이름은 거절', !verifiable('nope 스펙', () => false));
   // 요약의 유령 코드
   bite('요약의 유령 항목', { gap: sub(base.gap, '5. C-8/M-4 수신 동의', '5. C-99/M-4 수신 동의') }, /요약\(8절\)이 C-99/);
+  // 405: ⑦ 은 **8절 본문만** 읽는다 — 9절을 붙이자 그 절의 승인 번호를 유령 항목으로 신고했다
+  ok('8절 뒤의 절은 ⑦ 밖이다', !with_({ gap: base.gap + '\n\n## 9. 공수\n\n| 막는 것 | 줄 |\n|---|---|\n| **B-2 서버 승인** | A-4 |\n' }).some(p => /요약\(8절\)/.test(p)));
+  bite('8절 안의 유령 항목은 여전히 잡는다', { gap: base.gap.replace(/## 8\./, '## 8.').replace('5. C-8/M-4 수신 동의', '5. Z-99/M-4 수신 동의') }, /요약\(8절\)이 Z-99/);
   // 311(리뷰 L-1·L-2): 펜스 안 예시 표와 단위가 붙은 숫자는 잡지 않는다
   ok('코드 펜스 면제', !with_({ gap: base.gap + '\n\n```markdown\n| # | 항목 | 상태 |\n|---|---|---|\n| X-1 | 예시 | 대기 |\n```\n' }).some(p => /상태 칸이|칸이 밀리면/.test(p)));
   ok('단위 붙은 숫자 면제', !with_({ gap: sub(base.gap, '✅ 221·264·279·302·305', '✅ 221·264·279·302·305 (표는 500행까지)') }).some(p => /묶음 500/.test(p)));
