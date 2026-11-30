@@ -1034,7 +1034,17 @@ function selftest() {
         // 428(e): `항목:` 이라는 **낱말만** 적은 산문은 열거가 아니다(내 428 줄이 그렇게 걸렸다)
         trap('낱말만 적은 항목: 은 열거가 아니다', reviewItemListProblems('s.md', '- [x] 428 — 417~419 리뷰 H-3 를 전부 반영했다. `항목:` 열거는 앞 범위와 짝짓는다', counts).some(p => /항목 열거가 없다/.test(p)));
         // 428(f): 인라인 코드 안의 인용도 주장이 아니다 — 내 428 줄이 그렇게 걸렸다
-        trap('백틱 안의 전부 반영은 주장이 아니다', reviewItemListProblems('s.md', '- [x] 428 — 425 줄은 `417~419 리뷰 … 전부 반영(항목: …)` 으로 적었다', counts).length === 0);
+        // ㉙(429): 게시 자산 뒤의 앱 소스 커밋 수
+      {
+        const doc = '**[420 추가 · 429 정정]** 자산 빌드(**15:25:44**) 뒤 앱 소스를 고친 커밋은 **3개**입니다 — **404** · **417** · **424**';
+        const three = () => [{ hash: 'a', subject: 'fix: 424 무언가' }, { hash: 'b', subject: 'fix: 417 무언가' }, { hash: 'c', subject: 'release: 404 무언가' }];
+        trap('수와 번호가 맞으면 조용하다', assetSourceProblems('p.md', doc, three).length === 0);
+        trap('커밋이 하나 늘면 잡는다', assetSourceProblems('p.md', doc, () => [...three(), { hash: 'd', subject: 'fix: 430 또 고쳤다' }]).some(p => /4개\*\*인데/.test(p)));
+        trap('문단에 없는 묶음을 잡는다', assetSourceProblems('p.md', doc.replace('**424**', '**(없음)**'), three).some(p => /424\*\* 이 그 문단에 적혀 있지 않다/.test(p)));
+        trap('꼴을 읽지 못하면 신고한다', assetSourceProblems('p.md', '자산은 그대로입니다', three).some(p => /꼴을 읽지 못했다/.test(p)));
+        trap('git 을 못 돌리면 찍기만 한다', assetSourceProblems('p.md', doc, () => null).length === 0);
+      }
+      trap('백틱 안의 전부 반영은 주장이 아니다', reviewItemListProblems('s.md', '- [x] 428 — 425 줄은 `417~419 리뷰 … 전부 반영(항목: …)` 으로 적었다', counts).length === 0);
         trap('이름이 뒤따르면 열거로 읽는다', reviewItemListProblems('s.md', '- [x] 428 — 417~419 리뷰를 전부 반영했다(항목: H-1~H-5 · M-1~M-9 · L-1~L-12)', counts).length === 0);
         trap('앞의 낱말을 건너뛰고 뒤의 열거를 찾는다', reviewItemListProblems('s.md', '- [x] 428 — `항목:` 꼴로 적는다. 417~419 리뷰를 전부 반영했다(항목: H-1~H-5 · M-1~M-9 · L-1~L-12)', counts).length === 0);
       }
@@ -2182,6 +2192,42 @@ function reviewItemListProblems(rel, text, counts = new Map(), floorNo = 421) {
   return out;
 }
 /**
+ * ㉙ **게시 자산 뒤의 앱 소스 커밋 수** (429, 420~425 리뷰 H-4)
+ *
+ * 왜: 아침 문서(`RELEASE-v1.0.64-PUBLISH-PREFLIGHT.md` 3-2)가 "자산 빌드 뒤 앱 소스를 고친 커밋은
+ * **둘**" 이라고 적어 두었는데 **424 가 같은 파일을 또 고치고 그 문단을 고치지 않아** 거짓이 됐다.
+ * 오너가 **게시할지 다시 빌드할지 고르는 자리**라, 그 수가 틀리면 결정의 전제가 틀어진다.
+ * 사람이 세는 대신 git 이 센다 — 문서가 적은 **빌드 시각**과 **묶음 번호 목록**을 그대로 겨룬다.
+ *
+ * 보는 것: ⓐ 문서가 적은 `N개` 가 그 시각 뒤 `src`·`electron`·`server` 를 고친 커밋 수와 같은가
+ * ⓑ 문서가 열거한 묶음 번호가 그 커밋들의 묶음 번호와 같은가(커밋 제목의 `NNN` 으로 읽는다).
+ * 한계: 커밋 제목에 묶음 번호가 없으면 번호 대조는 건너뛴다(수 대조만 한다).
+ */
+function assetSourceProblems(rel, text, gitLog) {
+  const out = [];
+  const m = /자산 빌드\(\*{0,2}(\d{2}):(\d{2}):(\d{2})\*{0,2}\) 뒤 앱 소스를 고친 커밋은 \*{0,2}(\d+)개/.exec(text);
+  if (!m) { out.push(`${rel}: "자산 빌드(HH:MM:SS) 뒤 앱 소스를 고친 커밋은 **N개**" 꼴을 읽지 못했다 — ㉙ 이 그 수를 대조하지 않는다(429)`); return out; }
+  const said = Number(m[4]);
+  const rows = gitLog();
+  if (rows === null) { out.print = `㉙ 건너뜀 — git 을 돌릴 수 없다(적힌 수 ${said}개)`; return out; }
+  const nos = new Set();
+  for (const r of rows) {
+    const b = /^[a-z]+:\s*(\d{3,4})\b/.exec(r.subject) || /\b(\d{3,4})\b/.exec(r.subject);
+    if (b) nos.add(Number(b[1]));
+  }
+  out.print = `㉙ 자산 빌드 뒤 앱 소스 커밋 ${rows.length}개(적힘 ${said}개) · 묶음 ${[...nos].sort((a, b) => a - b).join("·") || "(읽지 못함)"}`;
+  if (rows.length !== said) {
+    out.push(`${rel}: 자산 빌드 뒤 앱 소스를 고친 커밋이 **${rows.length}개**인데 **${said}개**라고 적혀 있다 — 오너가 게시 여부를 고르는 수다(429)`);
+  }
+  for (const n of nos) {
+    if (!new RegExp(`\\b${n}\\b`).test(text)) {
+      out.push(`${rel}: 자산 빌드 뒤 앱 소스를 고친 묶음 **${n}** 이 그 문단에 적혀 있지 않다(429)`);
+    }
+  }
+  return out;
+}
+
+/**
  * 셸 훅에서 **주석을 지운** 본문 (389, 384~387 리뷰 H-3)
  *
  * 왜: ㉓ 의 세 검사(가드 이름·`exit 1`·실재)가 **전부 주석으로 충족**됐다 — 본문을 `exit 0`
@@ -3243,6 +3289,26 @@ function serverTestClaims(text, rel) {
   if (docs27 < 2) problems.push(`㉗-2 가 문서 ${docs27}개만 보았다 — 로드맵과 지금 상태 문서를 함께 보아야 한다(브리핑 §1 의 "전부 반영" 이 이 검사의 동기다, 428)`);
   if (reviewCounts.size === 0) problems.push(`docs/REVIEW-*.md 머리말에서 (HIGH h·MED m·LOW l) 을 한 개도 읽지 못했다 — ㉗-2 가 괄호 없는 "전부 반영" 을 셀 수 없다(428)`);
   if (totals389 === 0) problems.push(`지금 상태 문서에 "A~B 분(HIGH h·MED m·LOW l)" 선언이 없다 — ㉗ 가 아무것도 대조하지 않는다(389)`);
+}
+
+// ㉙ 게시 자산 뒤의 앱 소스 커밋 수 (429, 420~425 리뷰 H-4)
+{
+  const PRE = 'docs/RELEASE-v1.0.64-PUBLISH-PREFLIGHT.md';
+  if (fs.existsSync(path.join(ROOT, PRE))) {
+    const text = read(PRE);
+    const when = /자산 빌드\(\*{0,2}(\d{2}):(\d{2}):(\d{2})/.exec(text);
+    const gitLog = () => {
+      if (!when) return null;
+      // 문서가 적은 시각은 **빌드한 날**의 것이다 — 그 날짜는 같은 문서가 11-30 로 적고 있다.
+      const since = `2026-11-30 ${when[1]}:${when[2]}:${when[3]}`;
+      const r = spawnSync('git', ['log', `--since=${since}`, '--format=%H%x09%s', '--', 'src', 'electron', 'server'], { cwd: ROOT, encoding: 'utf8' });
+      if (r.status !== 0) return null;
+      return r.stdout.split('\n').filter(Boolean).map(l => { const [hash, ...rest] = l.split('\t'); return { hash, subject: rest.join('\t') }; });
+    };
+    const found = assetSourceProblems(PRE, text, gitLog);
+    for (const p of found) problems.push(p);
+    if (found.print) console.log(`[check-docs-claims] ${found.print}`);
+  }
 }
 
 // ㉔ 리뷰 기록·지금 상태 문서의 반영 칸이 가리키는 묶음 (387, 381~383 리뷰 M-5)
