@@ -1109,6 +1109,14 @@ function selftest() {
       trap('같음 칸은 위 줄을 물려받는다', gateCellProblems([gRow('check:a', 'client-ci · release:all · release:checks · 묶음 게이트', { ci: true, relAll: true, relChecks: true, gate: true }), gRow('check:b', '같음', { ci: true, relAll: true, relChecks: true, gate: true })]).length === 0);
       trap('물려받은 칸도 틀리면 잡는다', gateCellProblems([gRow('check:a', 'client-ci · release:all · release:checks · 묶음 게이트', { ci: true, relAll: true, relChecks: true, gate: true }), gRow('check:b', '같음', { ci: false, relAll: true, relChecks: true, gate: true })]).length === 1);
       trap('주장이 있는 계열은 조용하다', familyFloorProblems({ 모듈: 2, 화면칸: 5 }).length === 0);
+      // 399: ㉘ — ㉒ 는 **있는 행**만 본다. 행이 아예 없는 가드를 표가 모르는 것을 잡는다.
+      const tBody = ['| `npm run check:a` | 설명 | client-ci |', '| `npm run check:b` | 설명 | 같음 |'].join('\n');
+      trap('표에 없는 가드를 잡는다', tableCoverageProblems(['check:a', 'check:c'], tBody, {}).out.some(p => /check:c` 행이 없다/.test(p)));
+      trap('사유를 적은 면제는 조용하다', tableCoverageProblems(['check:a', 'check:c'], tBody, { 'check:c': '사유' }).out.length === 0);
+      trap('행이 생긴 면제는 잡는다', tableCoverageProblems(['check:a'], tBody, { 'check:a': '사유' }).out.some(p => /면제 목록에도 있다/.test(p)));
+      trap('없는 스크립트를 가리키는 면제는 잡는다', tableCoverageProblems(['check:a'], tBody, { 'check:gone': '사유' }).out.some(p => /낡은 면제다/.test(p)));
+      trap('전부 행이 있으면 조용하다', tableCoverageProblems(['check:a', 'check:b'], tBody, {}).out.length === 0);
+      trap('덮은 행 수를 센다', tableCoverageProblems(['check:a', 'check:b', 'check:c'], tBody, { 'check:c': '사유' }).covered === 2);
       trap('주장 0개 계열을 신고한다', familyFloorProblems({ 모듈: 0, 화면칸: 5 }).length === 1);
       trap('어느 계열인지 말한다', familyFloorProblems({ libUnits: 0 })[0].includes('libUnits'));
       trap('여러 계열이 비면 각각 신고한다', familyFloorProblems({ 모듈: 0, 함수: 0 }).length === 2);
@@ -2409,6 +2417,44 @@ function gateCellTokens(cell, inherited) {
   };
 }
 /** 칸 ↔ 실물 비교 — 양쪽 다 본다(적고 안 도는 것·돌고 안 적은 것) */
+/**
+ * ㉘ **§5 가드 표에 빠진 가드가 없는지** (399)
+ *
+ * 왜: ㉒ 는 **표에 있는 행**의 게이트 칸을 실물과 대조한다. 그래서 행이 **아예 없는** 가드는
+ *     ㉒ 에게 보이지 않는다 — 새 가드를 만들고 행을 잊으면 오너가 읽는 품질 장치 표가
+ *     **조용히** 그 가드를 모른 채 남는다(⑨ 의 바닥·㉔ 의 "주장 0개" 와 같은 모양이다).
+ *     `check:*` 전수를 표와 맞춰 보고, 표에 둘 것이 아니면 **사유를 적어** 면제한다.
+ *     면제는 낡을 수 있으므로 **없는 스크립트를 가리키는 면제**와 **행이 생겼는데 남은 면제**를
+ *     둘 다 신고한다(320 에서 면제 사유 30건을 전수 검증해 거짓 셋을 찾은 교훈).
+ */
+/**
+ * ㉘ 의 면제 — **표의 행이 아닌 `check:*`** 와 그 사유. 사유 없이 늘리지 말 것.
+ * 낡으면 ㉘ 가 신고한다(없는 스크립트를 가리키거나, 행이 생겼는데도 남아 있으면).
+ */
+const TABLE_EXEMPT = {
+  'check:e2e-types': '평범한 `tsc -p e2e --noEmit` 타입 검사다 — 고유한 가드가 아니라 §5 의 `release:checks` 행("e2e 타입")과 묶음 게이트의 T2 칸이 가리킨다',
+};
+
+function tableCoverageProblems(names, body, exempt) {
+  const out = [];
+  const lines = body.split(/\r?\n/);
+  const hasRow = n => lines.some(l => new RegExp(`^\\| .npm run ${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.`).test(l));
+  let covered = 0;
+  for (const n of names) {
+    if (hasRow(n)) {
+      covered += 1;
+      if (exempt[n]) out.push(`§5 에 \`npm run ${n}\` 행이 있는데 ㉘ 의 면제 목록에도 있다 — 그 면제를 지우세요(399)`);
+      continue;
+    }
+    if (exempt[n]) continue;
+    out.push(`§5 가드 표에 \`npm run ${n}\` 행이 없다 — 오너가 읽는 품질 장치 표가 그 가드를 모른다. 행을 더하거나 ㉘ 의 면제에 사유를 적으세요(399)`);
+  }
+  for (const n of Object.keys(exempt)) {
+    if (!names.includes(n)) out.push(`㉘ 의 면제가 가리키는 \`${n}\` 가 package.json 의 check:* 에 없다 — 낡은 면제다(399)`);
+  }
+  return { out, covered };
+}
+
 function gateCellProblems(rows) {
   const out = [];
   let inherited = '';
@@ -3210,6 +3256,12 @@ function serverTestClaims(text, rel) {
     if (gateText === '') problems.push(`${gatePath} 를 읽을 수 없다 — ㉒ 가 묶음 게이트를 확인할 수 없다(382)`);
     if (relAllText === '' || relChecksText === '') problems.push('package.json: release:all·release:checks 를 읽을 수 없다 — ㉒ 가 릴리스 경로를 확인할 수 없다(382)');
     for (const p of gateCellProblems(rows)) problems.push(`${briefForGate}: ${p}`);
+
+    // ㉘ 표에 **빠진 가드**가 없는지 (399) — ㉒ 는 있는 행만 본다
+    const checkNames = Object.keys(pkgScripts).filter(n => /^check:/.test(n));
+    const { out: missing, covered } = tableCoverageProblems(checkNames, gateBody, TABLE_EXEMPT);
+    console.log(`[check-docs-claims] ㉘ check:* ${checkNames.length}종 중 §5 표에 ${covered}행 · 사유 적은 면제 ${Object.keys(TABLE_EXEMPT).length}종`);
+    for (const p of missing) problems.push(`${briefForGate}: ${p}`);
   }
 }
 
