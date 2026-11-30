@@ -39,6 +39,8 @@ const capture = (cmd, cmdArgs) => execFileSync(cmd, cmdArgs, { cwd: root, encodi
 //      (실측: `--only=checks` 가 0초에 실패). 313 의 리허설은 **명령 전체를 셸에 넘겨** 이 문제를 비켜
 //      가고 있었다 — 같은 방식으로 맞춘다. 인자를 배열로 쪼개 `shell: true` 로 넘기면 Node 가 DEP0190
 //      을 경고하므로 **한 문자열**로 넘긴다(리허설에 적힌 것과 같은 이유).
+//      406(403~405 리뷰 L-3): 명령 전체를 셸에 넘기므로 **리터럴 스크립트 이름만** 넘긴다 —
+//      변수를 끼우면 셸 메타문자가 평가된다(지금 호출 다섯 곳은 전부 리터럴이다).
 const npm = script => run(`npm run ${script}`, undefined, { shell: true });
 const node = (script, scriptArgs = []) => run('node', [path.join('scripts', script), ...scriptArgs]);
 

@@ -126,6 +126,7 @@
 | 12 | xlsx(SheetJS 0.18.5) 교체 여부 | 대기 |
 | 13 | 지점 AI API 키 보관 위치(현재 PC localStorage `ai_key_*`) — **설계 제출(152, `AI-SECURITY-POLICY.md` 3절)**: A Electron safeStorage(권장, 코어 A-17) / B 서버 암호화 보관(NAS 매장 선택, B-2+동의) / C 모바일 보안 저장소(의존성). 결정 전에도 키 꼴 탐지·스크럽으로 새는 길은 막음 | 대기(설계 제출 2026-11-24) |
 | 14 | 직원 계정 권한 범위(가정 적용 중) | 대기 |
+| D-19 | **지점이 배너·소식판에서 읽는 글이 2000자에서 문장 중간에 끊긴다** — `scripts/prepare-portable-update.mjs:40` 이 릴리스 노트를 `.slice(0, 2000)` 으로 자른다. 지금 v1.0.64 매니페스트의 `notes` 도 **낱말 중간**에서 끝난다("…몇 종인지 알려 "). 모바일 쪽에는 `cutAtSentence` 보호와 그것을 지키는 가드가 있는데 **PC 경로에는 없다**. 그 파일은 **코어 잠금**(정책 §6)이라 `CORE_EDIT=1` + 승인이 필요하다. 고침 방향: 모바일과 같은 `cutAtSentence` 를 쓰고 배포 불변 가드에 PC 쪽 덫을 더한다(403~405 리뷰 M-5) | 대기 |
 | D-15 | 서비스명 표기: 앱 내 "트로이아르케 CRM" → "DERMASOLUTION" 전환 시점·범위(설치 파일명·appId 는 배포 불변 원칙상 불변) | 대기 |
 | D-16 | `CLAUDE.md` §1 의 코어 잠금 괄호 목록 보완 — 정본(`scripts/core-lock.mjs`)에는 15개인데 §1 괄호에는 `scripts/prepare-portable-update.mjs`·`src/lib/updateChannel.ts` 가 없다(§6 에서만 따로 말한다). §1 이 "목록의 단일 소스: `scripts/core-lock.mjs`" 를 먼저 적으므로 거짓은 아니지만 목록이 짧다. **CLAUDE.md 는 모든 세션의 지시 문서라 자율로 고치지 않는다** — 승인하면 356 의 새 검사 ⑯ 사정거리에 이 파일도 넣는다(352~354 리뷰 L-5) | 대기 |
 | D-17 | **어드민 배포본 자리가 이 PC 에 없다** — 바탕화면 `더마솔루션 어드민` 바로가기가 가리키는 `F:\OneDrive\바탕 화면\…\트로이아르케-CRM-어드민\` 이 OneDrive 전체 탐색에서 **존재하지 않는다**(399 확인). 어드민 1.0.63 빌드는 `C:\dev\troiareuke-crm\release-admin\win-unpacked` 에만 있다. 지점 앱처럼 OneDrive 에 배포본 자리를 둘지는 `DISTRIBUTION-POLICY.md` 사안이라 자율로 만들지 않았다. 기록 `PC-CRM-FOLDER-CONSOLIDATION-2026-11-30.md` 5절 | 대기 |
