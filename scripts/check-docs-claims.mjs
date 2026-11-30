@@ -1050,7 +1050,7 @@ function selftest() {
         // 428(f): 인라인 코드 안의 인용도 주장이 아니다 — 내 428 줄이 그렇게 걸렸다
         // ㉙(429): 게시 자산 뒤의 앱 소스 커밋 수
       {
-        const doc = '**[420 추가 · 429 정정]** 자산 빌드(**15:25:44**) 뒤 앱 소스를 고친 커밋은 **3개**입니다 — **404** · **417** · **424**';
+        const doc = '**[420 추가 · 429 정정]** 자산 빌드(**2026-11-30 15:25:44**) 뒤 앱 소스를 고친 커밋은 **3개**입니다 — **404** · **417** · **424**';
         const three = () => [{ hash: 'a', subject: 'fix: 424 무언가' }, { hash: 'b', subject: 'fix: 417 무언가' }, { hash: 'c', subject: 'release: 404 무언가' }];
         trap('수와 번호가 맞으면 조용하다', assetSourceProblems('p.md', doc, three).length === 0);
         trap('커밋이 하나 늘면 잡는다', assetSourceProblems('p.md', doc, () => [...three(), { hash: 'd', subject: 'fix: 430 또 고쳤다' }]).some(p => /4개\*\*인데/.test(p)));
@@ -1058,9 +1058,12 @@ function selftest() {
         trap('꼴을 읽지 못하면 신고한다', assetSourceProblems('p.md', '자산은 그대로입니다', three).some(p => /꼴을 읽지 못했다/.test(p)));
         trap('git 을 못 돌리면 찍기만 한다', assetSourceProblems('p.md', doc, () => null).length === 0);
         // 431: 머지 관문이 두 번 빨갰던 자리 — `--since` 에 시간대가 없으면 기계마다 다른 창을 본다
-        trap('--since 에 +09:00 을 박는다', assetSinceIso('15', '25', '44') === '2026-11-30T15:25:44+09:00');
+        trap('--since 에 +09:00 을 박는다', assetSinceIso('2026-11-30', '15', '25', '44') === '2026-11-30T15:25:44+09:00');
+        // 437(리뷰 M-3): 날짜를 **문서에서** 받는다 — 상수로 굳히면 다시 빌드한 날 창이 틀어진다
+        trap('날짜도 인자로 받는다', assetSinceIso('2026-12-07', '09', '00', '00') === '2026-12-07T09:00:00+09:00');
+        trap('시각만 적힌 옛 꼴은 날짜를 요구한다', assetSourceProblems('p.md', doc.replace('2026-11-30 15:25:44', '15:25:44'), three).some(p => /날짜가 없다/.test(p)));
         trap('시간대를 떼면 잡는다', assetSinceProblems('2026-11-30 15:25:44').some(p => /시간대가 없다/.test(p)));
-        trap('오프셋이 있으면 조용하다', assetSinceProblems(assetSinceIso('15', '25', '44')).length === 0);
+        trap('오프셋이 있으면 조용하다', assetSinceProblems(assetSinceIso('2026-11-30', '15', '25', '44')).length === 0);
         trap('두 시간대의 수가 다르면 잡는다', assetTzProblems([1, 2, 3], [1, 2, 3, 4]).some(p => /UTC 3개 · KST 4개/.test(p)));
         trap('같으면 조용하다', assetTzProblems([1, 2, 3], [1, 2, 3]).length === 0);
         trap('한쪽을 못 돌리면 조용하다', assetTzProblems(null, [1]).length === 0 && assetTzProblems([1], null).length === 0);
@@ -2320,9 +2323,14 @@ function openItemProblems(rel, text, roadmap) {
  * "커밋이 3개인데 4개라고 적혀 있다" 는 **거짓 신고**가 났다(client-ci 46504637285·46509712130).
  * 문서의 시각은 **한국 시간**이므로 `+09:00` 을 박아 두면 어느 기계에서도 같은 창을 본다.
  * 집안 규칙: **환경 차이는 찍고, 기록 문제만 신고한다** — 429 는 그 선을 넘었다.
+ *
+ * **437(427~430 리뷰 M-3): 날짜도 문서에서 읽는다.** 431 은 시간대만 박고 날짜는 `2026-11-30` 으로
+ * **상수로 두었다** — 오너가 3-2 의 선택 ㉡("다시 빌드한 뒤 게시")을 고르면 빌드 시각이 **다른 날**이
+ * 되고, 그때 창이 11-30 에 묶여 수가 완전히 틀어진다(리뷰가 변이로 재니 신고 198건). 그래서 문서가
+ * **`YYYY-MM-DD HH:MM:SS` 로 적게** 하고, 날짜 없는 옛 꼴은 **신고**한다(조용히 추측하지 않는다).
  */
-function assetSinceIso(hh, mm, ss) {
-  return `2026-11-30T${hh}:${mm}:${ss}+09:00`;
+function assetSinceIso(date, hh, mm, ss) {
+  return `${date}T${hh}:${mm}:${ss}+09:00`;
 }
 function assetSinceProblems(since) {
   if (/[+-]\d{2}:\d{2}$/.test(String(since))) return [];
@@ -2336,9 +2344,16 @@ function assetTzProblems(utcRows, kstRows) {
 }
 function assetSourceProblems(rel, text, gitLog) {
   const out = [];
-  const m = /자산 빌드\(\*{0,2}(\d{2}):(\d{2}):(\d{2})\*{0,2}\) 뒤 앱 소스를 고친 커밋은 \*{0,2}(\d+)개/.exec(text);
-  if (!m) { out.push(`${rel}: "자산 빌드(HH:MM:SS) 뒤 앱 소스를 고친 커밋은 **N개**" 꼴을 읽지 못했다 — ㉙ 이 그 수를 대조하지 않는다(429)`); return out; }
-  const said = Number(m[4]);
+  // 437(리뷰 M-3): **날짜까지** 요구한다 — 시각만 적힌 옛 꼴은 날짜를 추측하지 않고 신고한다.
+  const m = /자산 빌드\(\*{0,2}(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2}):(\d{2})\*{0,2}\) 뒤 앱 소스를 고친 커밋은 \*{0,2}(\d+)개/.exec(text);
+  if (!m) {
+    const old = /자산 빌드\(\*{0,2}(\d{2}):(\d{2}):(\d{2})\*{0,2}\) 뒤 앱 소스를 고친 커밋은/.test(text);
+    out.push(old
+      ? `${rel}: "자산 빌드(…)" 에 **날짜가 없다** — "자산 빌드(**YYYY-MM-DD HH:MM:SS**) 뒤 앱 소스를 고친 커밋은 **N개**" 꼴로 적으세요(다시 빌드하면 날짜가 바뀐다, 437)`
+      : `${rel}: "자산 빌드(YYYY-MM-DD HH:MM:SS) 뒤 앱 소스를 고친 커밋은 **N개**" 꼴을 읽지 못했다 — ㉙ 이 그 수를 대조하지 않는다(429)`);
+    return out;
+  }
+  const said = Number(m[5]);
   const rows = gitLog();
   if (rows === null) { out.print = `㉙ 건너뜀 — git 을 돌릴 수 없다(적힌 수 ${said}개)`; return out; }
   const nos = new Set();
@@ -3444,9 +3459,10 @@ function serverTestClaims(text, rel) {
   const PRE = 'docs/RELEASE-v1.0.64-PUBLISH-PREFLIGHT.md';
   if (fs.existsSync(path.join(ROOT, PRE))) {
     const text = read(PRE);
-    const when = /자산 빌드\(\*{0,2}(\d{2}):(\d{2}):(\d{2})/.exec(text);
-    // 문서가 적은 시각은 **빌드한 날**의 것이다 — 그 날짜는 같은 문서가 11-30 로 적고 있다.
-    const since = when ? assetSinceIso(when[1], when[2], when[3]) : null;
+    // 437(리뷰 M-3): **날짜와 시각을 둘 다 문서에서** 읽는다(다시 빌드하면 날짜가 바뀐다 —
+    //      431 은 날짜를 상수로 두어, 그날 게이트가 영문 모를 신고로 멈출 자리였다).
+    const when = /자산 빌드\(\*{0,2}(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2}):(\d{2})/.exec(text);
+    const since = when ? assetSinceIso(when[1], when[2], when[3], when[4]) : null;
     const logAt = tz => {
       if (!since) return null;
       const r = spawnSync('git', ['log', `--since=${since}`, '--format=%H%x09%s', '--', 'src', 'electron', 'server'],
@@ -3458,6 +3474,11 @@ function serverTestClaims(text, rel) {
     const kst = logAt('Asia/Seoul');
     const utc = logAt('UTC');
     if (since) for (const p of assetSinceProblems(since)) problems.push(p);
+    // 437(리뷰 M-3): **배선도 값으로** — 호출부가 문서의 날짜를 쓰지 않으면(상수로 굳히면) 창이
+    //      조용히 다른 날을 본다. 변이 M3 에서 실제로 조용했던 자리다.
+    if (when && since && !String(since).startsWith(when[1])) {
+      problems.push(`㉙ 의 창이 문서가 적은 날짜(${when[1]})를 쓰지 않는다 — 지금 --since 는 ${since} 다(437)`);
+    }
     for (const p of assetTzProblems(utc, kst)) problems.push(p);
     console.log(`[check-docs-claims] ㉙-2 시간대 교차 — UTC ${utc === null ? '건너뜀' : utc.length + '개'} · KST ${kst === null ? '건너뜀' : kst.length + '개'}(--since ${since ?? '읽지 못함'}, 431)`);
     const found = assetSourceProblems(PRE, text, () => kst);
