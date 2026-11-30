@@ -1,0 +1,432 @@
+#!/usr/bin/env node
+/**
+ * GAP 표 검증 가드 (303) — `npm run check:gap`
+ *
+ * 왜: `docs/GLOBAL-CRM-GAP-ANALYSIS.md` 는 **무엇을 다음에 할지 고르는 근거**다. 묶음마다 이 표를 보고
+ *     "승인 없이 비코어로 닫을 수 있는 것" 을 고른다. 그래서 이 표가 낡으면 **계획 전체가 낡은 사실 위에서 돈다**.
+ *     283 이 기록 문서에 같은 장치(`check:docs`)를 넣었는데 GAP 표는 그 밖에 있었다.
+ *     첫 실행은 4건을 보고했는데 **진짜는 하나**였다 — 0절의 "서버 자동 테스트 0건"(실제 35건).
+ *     나머지 셋은 **이 가드 자신의 거짓 경보**였고(이스케이프한 파이프를 칸 구분으로 셈, 승인 번호
+ *     `A-15`·`B-2` 를 없는 항목으로 봄) 그 자리에서 고치고 덫으로 박았다. 가드가 거짓을 말하면
+ *     사람이 가드를 끄게 되므로, 거짓 경보는 못 잡는 것보다 나쁠 수 있다.
+ *
+ * 검사(실패하면 그 줄을 적는다):
+ *   ① 표 구조 — 머리글과 열 수가 다른 행(셀이 하나 어긋나면 상태·승인 칸이 옆으로 밀려 **다른 뜻**이 된다)
+ *   ② 상태 칸 — 머리말이 정의한 기호(✅ 🔧 ◐ ✗ 🔒 ⛔)로 시작한다
+ *   ③ 상태 칸의 묶음 번호 — 로드맵에 `- [x] NNN` 으로 실재한다(없는 번호를 근거로 적지 않는다)
+ *   ④ 위치 칸의 파일 — 백틱으로 적은 경로가 실재한다. **위치 칸만** 본다: 개선 방법 칸의 경로는
+ *      아직 없는 **제안**이다(`analytics/rfm.ts` 처럼). 그 둘을 섞으면 가드가 거짓 경보를 낸다.
+ *   ⑤ 완료 기준 칸 — `npm run X` 는 package.json 에 있고, `*.spec.ts` 는 e2e 에 있다
+ *   ⑥ "서버 자동 테스트 0건" 류 — 테스트 파일이 있는데 0건이라고 적지 않는다
+ *      (정확한 개수는 러너가 세는 수를 쓴다 — 이 검사는 **0 과 0 아님**만 본다)
+ *   ⑦ 우선순위 요약(8절)의 항목 코드 — 표에 실재한다(행을 지우거나 이름을 바꾼 뒤 요약만 남으면 유령 계획이다)
+ *   ⑨ **"✅ 가 아닌 줄은 N개" 주장 ↔ 표에서 센 수**(395, 388~392 리뷰 H-1) — 388 이 오너 승인
+ *      대기열 머리에 "네 개" 라고 적었는데 실제는 **22개**였다(`[A-D]-` 접두만 세고 R·P·M·Q 행을
+ *      빼먹었다. 넷은 그 부분집합이다). 같은 파일의 지난 절은 "23개" 라고 적고 있어 자기 모순이기도
+ *      했다. 오너가 월요일에 결정하려고 여는 **첫 문단의 수**이므로 기계가 센다.
+ *   ⑧ **✅ 행의 완료 기준은 확인 가능한 것을 가리킨다**(343, 344 에서 '—' 면제 제거) — 스펙 파일 이름·
+ *      `lib-units`·npm 명령 중 하나가 있어야 한다. "스펙"·"E2E" 라고만 적힌 칸이나 **비운 칸**은 ✅ 가
+ *      맞는지 되짚을 길이 없다(처음 돌렸을 때 15행, 비운 칸 3행은 344 에서 드러났다).
+ *
+ * `--selftest` 는 아래 덫으로 검사가 정말 무는지 본다(게이트에서 본검사와 함께 돈다).
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const GAP = 'docs/GLOBAL-CRM-GAP-ANALYSIS.md';
+const ROADMAP = 'docs/COMMERCIALIZATION-ROADMAP-2026-11-17.md';
+const STATUS_MARKS = ['✅', '🔧', '◐', '✗', '🔒', '⛔'];
+/** 백틱 안 경로를 찾을 때 붙여 볼 디렉터리 — 표는 파일 이름만 적는 자리가 많다 */
+const DIRS = ['', 'src/lib/', 'src/lib/ai/', 'src/components/', 'e2e/', 'scripts/', 'docs/', 'server/src/'];
+
+const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+
+/**
+ * 표의 한 줄을 셀 배열로 — 양끝의 빈 칸은 버린다.
+ * `\|` 는 **칸을 나누지 않는다**(표 안에 파이프를 쓰려면 그렇게 적는다 — `data \| jsonb`).
+ * 처음 짰을 때 그냥 `split('|')` 로 세어 302 가 적은 `data \|\| jsonb` 행을 "칸이 2개 밀렸다" 고 보고했다.
+ */
+function cells(line) {
+  const parts = line.split(/(?<!\\)\|/);
+  if (parts.length < 3) return null;
+  return parts.slice(1, -1).map(c => c.trim().replace(/\\\|/g, '|'));
+}
+
+/** 표를 머리글 기준으로 묶는다 */
+function tablesOf(text) {
+  const tables = [];
+  const lines = text.split(/\r?\n/);
+  let current = null;
+  let inFence = false; // 311(303~308 리뷰 L-1): 펜스 안의 예시 표를 진짜 표로 세어 거짓 경보가 났다
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (/^\s*```/.test(line)) { inFence = !inFence; current = null; continue; }
+    if (inFence) continue;
+    if (!line.trim().startsWith('|')) { current = null; continue; }
+    const row = cells(line);
+    if (!row) { current = null; continue; }
+    if (row.every(c => /^-{3,}$/.test(c))) continue; // 구분 줄
+    if (!current) {
+      current = { header: row, rows: [], headerLine: i + 1 };
+      tables.push(current);
+      continue;
+    }
+    current.rows.push({ cells: row, line: i + 1 });
+  }
+  return tables;
+}
+
+const pathsIn = cell => [...cell.matchAll(/`([A-Za-z0-9_@./-]+\.(?:ts|tsx|mjs|cjs|js|md|json))`/g)].map(m => m[1]);
+const exists = p => DIRS.some(d => fs.existsSync(path.join(ROOT, d + p)));
+
+/**
+ * 이 완료 기준이 **사람이 돌려 볼 수 있는 것**을 가리키는가 (343)
+ * — e2e 스펙 파일 이름(실재해야 한다) · lib-units · npm 명령 중 하나.
+ */
+function verifiable(done, specExists) {
+  if (/lib-units|test:outbox|test:server|npm run [a-z:-]+/.test(done)) return true;
+  for (const m of done.matchAll(/([a-z0-9-]+)\.spec(?:\.ts)?/g)) if (specExists(`${m[1]}.spec.ts`)) return true;
+  // 343: `cancel-reason(사유 칩…)` 처럼 괄호가 바로 붙은 이름도 **그 파일이 실재할 때만** 인정한다
+  for (const m of done.matchAll(/([a-z0-9-]{3,})\s*\(/g)) if (specExists(`${m[1]}.spec.ts`)) return true;
+  // `sales 스펙`·`month-view 스펙` 처럼 확장자 없이 적은 자리도 파일이 실재하면 인정한다
+  for (const m of done.matchAll(/([a-z0-9-]{3,})\s*(?:스펙|spec)/gi)) if (specExists(`${m[1]}.spec.ts`)) return true;
+  return false;
+}
+
+/**
+ * ⑨ 가 보는 글에서 **펜스·인라인 코드를 공백으로** — 거기 적힌 수는 과거 인용이지 지금 주장이 아니다
+ * (398, 393~396 리뷰 M-3: 코드로 인용한 옛 수에 거짓 경보가 났다).
+ * 자리를 지키려고 **같은 길이의 공백**으로 바꾼다(앞을 되읽는 과거 표시 검사가 밀리지 않게).
+ * 한계: 진짜 주장을 코드로 감싸 적으면 ⑨ 가 비켜 간다 — 목록은 끝이 없다(378 의 교훈).
+ */
+function hiddenForClaims(md) {
+  const out = [];
+  let fence = null; // { ch, len }
+  for (const line of md.split('\n')) {
+    const m = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (m) {
+      const ch = m[1][0], len = m[1].length;
+      if (fence === null) fence = { ch, len };
+      else if (ch === fence.ch && len >= fence.len) fence = null;
+      out.push(' '.repeat(line.length));
+      continue;
+    }
+    out.push(fence === null ? line.replace(/`[^`\n]*`/g, s => ' '.repeat(s.length)) : ' '.repeat(line.length));
+  }
+  return out.join('\n');
+}
+
+/**
+ * 그 자리가 "과거다" 라고 밝힌 자리인지 — **주장 바로 앞**에 당시/그때가 있을 때만 과거다.
+ * 398(393~396 리뷰 L-6): 전에는 **앞 30자 아무 데나** 당시가 있으면 면제해서 `check:docs` 의
+ * markedPast(앞 24자, 바로 앞) 와 기준이 달랐다 — 같은 문서를 두 가드가 다르게 읽으면 어느 쪽도 못 믿는다.
+ */
+function pastMark(text, at) {
+  // 400(397~399 리뷰 L-4): `그때` 를 빼서 `check-docs-claims.mjs` 의 markedPast 와 **글자까지 같게** 한다
+  //      — 398 은 "같은 기준" 이라고 적었지만 이 쪽만 `그때` 를 과거로 보고 있었다.
+  const before = text.slice(Math.max(0, at - 24), at);
+  return /당시[\s)\]—–\-:,·*]*$|당시\s*\([^)]*\)[\s—–\-:,·*]*$|당시 기준[\s—–\-:,·*]*$/.test(before);
+}
+
+function checkGap({ gap, roadmap, pkg, hasServerTests, specExists, scriptExists, fileExists, claimDocs = [], log = () => {} }) {
+  const problems = [];
+  const tables = tablesOf(gap);
+  const codes = new Set();
+
+  for (const table of tables) {
+    const iStatus = table.header.indexOf('상태');
+    const iWhere = table.header.indexOf('위치');
+    const iDone = table.header.indexOf('완료 기준');
+    const iCode = table.header.indexOf('#');
+    for (const { cells: row, line } of table.rows) {
+      if (row.length !== table.header.length) {
+        problems.push(`${GAP}:${line} 열이 ${row.length}개다(머리글 ${table.header.length}개) — 칸이 밀리면 상태·승인이 다른 뜻이 된다`);
+        continue;
+      }
+      if (iCode >= 0 && /^[A-Z]-\d+$/.test(row[iCode])) codes.add(row[iCode]);
+
+      // ⑧ ✅ 행의 완료 기준은 확인 가능한 것을 가리켜야 한다 (343, 344 에서 '—' 면제 제거)
+      // 347(344~346 리뷰 L-4): **완료 기준 열이 아예 없는 표**의 ✅ 행은 조용히 빠져 있었다 —
+      // 344 가 "빈 칸 면제" 라는 조용한 구멍을 막은 묶음이었으니 이 구멍도 같이 막는다.
+      if (iStatus >= 0 && iDone < 0 && row[iStatus].startsWith('✅')) {
+        problems.push(`${GAP}:${line} ${row[iCode] || ''} 가 ✅ 인데 이 표에는 "완료 기준" 열이 없다 — 되짚을 길이 없다. 열을 더하거나 그 행을 완료 기준이 있는 표로 옮기세요`);
+      }
+      if (iStatus >= 0 && iDone >= 0 && row[iStatus].startsWith('✅')) {
+        const done = row[iDone];
+        // 344(리뷰 M-4): 전에는 '—' 를 면제했는데, 그것이 **가장 되짚을 수 없는 모양**이다.
+        // 343 이 "이름이 아예 없는 칸은 늘 통과였다" 를 고쳤다고 적었으면서 빈 칸을 넘기고 있었다(✅ 3행).
+        if (!verifiable(done, specExists)) {
+          const what = done && done !== '—' ? `"${done.slice(0, 24)}" 뿐이다` : '비어 있다';
+          problems.push(`${GAP}:${line} ${row[iCode] || ''} 의 완료 기준이 ${what} — ✅ 를 되짚을 수 없다. 스펙 파일 이름·lib-units·npm 명령 중 하나를 적으세요`);
+        }
+      }
+
+      if (iStatus >= 0) {
+        const status = row[iStatus];
+        if (!STATUS_MARKS.some(m => status.startsWith(m))) {
+          problems.push(`${GAP}:${line} 상태 칸이 "${status.slice(0, 20)}" 로 시작한다 — 머리말이 정의한 기호(${STATUS_MARKS.join(' ')}) 중 하나로 시작해야 한다`);
+        }
+        // 311(리뷰 L-2): 상태 칸의 세 자리 숫자를 **전부** 묶음 번호로 봐서 `409`(HTTP)·`080`(수신거부
+        // 번호)·`500행` 같은 값이 들어가면 거짓 경보가 났다 — 뒤에 단위가 붙은 숫자는 묶음이 아니다.
+        const statusNos = [...status.matchAll(/\b(\d{3})\b(\s*(?:행|건|개|번|자|%|원|초|분|시간|칸))?/g)]
+          .filter(m => !m[2]).map(m => m[1]);
+        for (const no of statusNos) {
+          if (!new RegExp(`^- \\[x\\] ${no} `, 'm').test(roadmap)) {
+            problems.push(`${GAP}:${line} 상태 칸이 묶음 ${no} 를 근거로 적었는데 로드맵에 그 묶음이 없다`);
+          }
+        }
+      }
+
+      if (iWhere >= 0) {
+        for (const p of pathsIn(row[iWhere])) {
+          if (!fileExists(p)) problems.push(`${GAP}:${line} 위치 칸의 \`${p}\` 가 없다 — 옮겼거나 지웠으면 표도 같이 고쳐야 한다`);
+        }
+      }
+
+      if (iDone >= 0) {
+        for (const m of row[iDone].matchAll(/npm run ([a-z0-9:-]+)/g)) {
+          if (!scriptExists(m[1])) problems.push(`${GAP}:${line} 완료 기준의 \`npm run ${m[1]}\` 가 package.json 에 없다`);
+        }
+        for (const m of row[iDone].matchAll(/([A-Za-z0-9_-]+)\.spec\.ts/g)) {
+          if (!specExists(`${m[1]}.spec.ts`)) problems.push(`${GAP}:${line} 완료 기준의 \`${m[0]}\` 가 e2e 에 없다`);
+        }
+      }
+    }
+  }
+
+  // ⑨ "✅ 가 아닌 줄은 N개" 주장 ↔ 표에서 센 수 (395, 388~392 리뷰 H-1)
+  {
+    let notDone = 0;
+    for (const table of tables) {
+      const iStatus = table.header.indexOf('상태');
+      if (iStatus < 0) continue;
+      for (const { cells: row } of table.rows) {
+        if (row.length !== table.header.length) continue;
+        if (!row[iStatus].startsWith('✅')) notDone += 1;
+      }
+    }
+    // 395: **한글 수사**도 읽는다 — 388 이 적은 모양이 "네 개" 였다. 숫자만 보면 그 자리를 못 잡는다.
+    // 398(393~396 리뷰 M-2): 열까지만 알아서 **"스물두 개" 를 못 읽었다**(지금 실측이 바로 22다).
+    //      손으로 적는 대신 열·스물·서른·마흔에 한~아홉을 **붙여서 만든다**.
+    const ONES = { 한: 1, 두: 2, 세: 3, 네: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9 };
+    const TENS = { 열: 10, 스물: 20, 서른: 30, 마흔: 40 };
+    const HANGUL_NUM = { ...ONES, ...TENS };
+    for (const [tn, tv] of Object.entries(TENS)) for (const [on, ov] of Object.entries(ONES)) HANGUL_NUM[tn + on] = tv + ov;
+    // 긴 것부터 늘어놓는다 — `스물` 이 먼저 걸리면 `스물두` 를 2 로 읽는다
+    const NUM = ['\\d+', ...Object.keys(HANGUL_NUM).sort((a, b) => b.length - a.length)].join('|');
+    // 398(리뷰 M-2): 낱말 변종도 읽는다 — `완료(✅)가 아닌 행`·`미완 행은 4개` 는 조용히 지나갔다.
+    const MARK = '✅\\s*(?:가\\s*)?아닌|완료\\s*\\(\\s*✅\\s*\\)\\s*(?:가\\s*)?아닌|완료가\\s*아닌|미완(?:료)?';
+    // 400(397~399 리뷰 H-2): 398 이 MARK 를 넓힌 탓에 **평범한 문장**이 주장으로 읽혔다 —
+    //      "미완 항목은 한 개도 없다"(뜻과 반대로 신고)·"완료가 아닌 행 세 개는 승인 대기다".
+    //      대상이 **묶음마다 다시 쓰는 오너 문서 4곳**이라 푸시 관문을 거짓으로 멈출 자리였다.
+    //      총수 주장은 **줄/행 + 은/는 + 수** 꼴이다(`아닌 줄은 22개`). 수가 단위 뒤에 바로 오는
+    //      매김꼴(`아닌 행 세 개는 …`)은 **부분 집합**을 가리키는 말이라 총수 주장이 아니고,
+    //      단위가 `항목`·`사유` 처럼 표의 줄이 아닌 것도 주장이 아니다.
+    const CLAIM = `(?:${MARK})\\s*(?:줄|행)\\s*(?:은|는)\\s*\\*{0,2}\\s*(${NUM})\\s*\\*{0,2}\\s*(?:개|줄|행)`;
+    // 400(리뷰 H-1·M-5): **바닥을 낱말에서 떼어 자리에 건다.** 398 의 바닥은 주장과 **같은 낱말
+    //      목록**을 방아쇠로 썼기 때문에, 표시 낱말만 바꾸면(`✅ 표시가 없는 줄은`·`완료 안 된 행은`·
+    //      `아직 닫지 않은 행은`·`미처리 행은`) 주장과 바닥이 **함께 꺼졌다** — 바닥이 아니었다.
+    //      오너가 먼저 읽는 승인 대기열 머리 문단의 그 수가 ⑨ 의 존재 이유이므로, **그 문서에서
+    //      주장을 한 개도 읽지 못하면** 신고한다. 낱말을 바꾸든 코드로 감싸든 펜스로 가리든 걸린다.
+    const HOME = 'docs/OWNER-APPROVAL-QUEUE.md';
+    let matched = 0, homeMatched = 0; // read 로 쓰면 파일 읽기 함수를 가린다
+    for (const { rel, text: raw } of claimDocs) {
+      const text = hiddenForClaims(raw);
+      for (const m of text.matchAll(new RegExp(CLAIM, 'g'))) {
+        if (pastMark(text, m.index)) continue; // 과거로 밝힌 자리는 그때의 사실이다
+        matched += 1;
+        if (rel === HOME) homeMatched += 1;
+        const claimed = /^\d+$/.test(m[1]) ? Number(m[1]) : HANGUL_NUM[m[1]];
+        if (claimed !== notDone) problems.push(`${rel}: 적힌 "${m[0].trim()}" 가 실측과 다르다 — ${GAP} 의 표에서 ✅ 가 아닌 줄은 **${notDone}개**다(395)`);
+      }
+    }
+    const homeDoc = claimDocs.find(d => d.rel === HOME);
+    if (homeDoc && homeMatched === 0) {
+      problems.push(`${HOME}: ✅ 가 아닌 줄 수를 적은 주장을 **한 개도** 읽지 못했다 — 오너가 먼저 읽는 머리 문단의 그 수가 ⑨ 의 존재 이유다(낱말을 바꿨거나 코드·펜스로 가렸는가?). 그 수를 \`✅ 가 아닌 줄은 N개\` 꼴로 적거나 ⑨ 를 넓히세요(400)`);
+    }
+    if (!homeDoc && claimDocs.length > 0) problems.push(`${HOME} 를 읽지 못했다 — ⑨ 의 바닥이 걸려 있는 자리다(400)`);
+    // 398(리뷰 M-2): 몇 개를 실제로 대조했는지 **찍는다** — 0 이면 가드가 꺼져 있다는 뜻이다
+    log(`⑨ ✅ 가 아닌 줄 실측 ${notDone}개 — 주장 ${matched}개 대조(대기열 ${homeMatched}개, 문서 ${claimDocs.length}곳)`);
+  }
+
+  // ⑥ 는 **표 밖의 글**(머리말·0절)만 본다 — 표의 항목 이름 "서버 테스트 0건·단위 프레임워크 없음" 은
+  //    그 갭이 처음 무엇이었는지를 적은 **이름**이지 지금 상태 주장이 아니다(처음 짰을 때 그것을 잡았다).
+  const prose = gap.split(/\r?\n/).filter(l => !l.trim().startsWith('|')).join('\n');
+  const zero = prose.match(/서버(?: 자동)? 테스트 0건/);
+  if (zero && hasServerTests) {
+    problems.push(`${GAP}: "${zero[0]}" 은 사실이 아니다 — server/src 에 테스트가 있다(개수는 \`npm run test:server\` 가 센다)`);
+  }
+
+  // ⑦ 요약 절의 항목 코드가 표에 있는지 — 표를 지우고 요약만 남기면 유령 계획이 된다.
+  //    **승인 대기열을 가리키는 줄은 건너뛴다**: 그 줄의 `A-15`·`B-2` 는 GAP 항목이 아니라 승인 번호다
+  //    (처음 짰을 때 그 둘을 "표에 없는 항목" 이라고 보고했다).
+  const at8 = gap.indexOf('## 8.');
+  if (at8 >= 0) {
+    for (const line of gap.slice(at8).split(/\r?\n/)) {
+      if (/OWNER-APPROVAL|승인 필요/.test(line)) continue;
+      for (const m of line.matchAll(/\b([A-Z]-\d+)\b/g)) {
+        if (!codes.has(m[1])) problems.push(`${GAP}: 요약(8절)이 ${m[1]} 을 가리키는데 표에 그 항목이 없다`);
+      }
+    }
+  }
+
+  if (!pkg) problems.push('package.json 을 읽지 못했다');
+  return problems;
+}
+
+function liveInputs() {
+  const pkg = JSON.parse(read('package.json'));
+  const serverTests = fs.readdirSync(path.join(ROOT, 'server', 'src')).filter(f => f.endsWith('.test.js'));
+  // 395: ⑨ 가 보는 '지금 상태' 문서들 — 오너가 결정하려고 여는 자리다
+  const CLAIM_DOCS = ['docs/OWNER-APPROVAL-QUEUE.md', 'docs/NEXT-ACTION.md', 'docs/MASTER-DEVELOPMENT-STATUS.md', ...fs.readdirSync(path.join(ROOT, 'docs')).filter(f => /^OWNER-BRIEFING-.*\.md$/.test(f)).sort().slice(-1).map(f => `docs/${f}`)];
+  return {
+    gap: read(GAP),
+    roadmap: read(ROADMAP),
+    claimDocs: CLAIM_DOCS.filter(r => exists(r)).map(rel => ({ rel, text: read(rel) })),
+    pkg,
+    hasServerTests: serverTests.some(f => /\btest\(/.test(read(path.join('server', 'src', f)))),
+    specExists: name => fs.existsSync(path.join(ROOT, 'e2e', name)),
+    scriptExists: name => Boolean(pkg.scripts?.[name]),
+    fileExists: exists,
+  };
+}
+
+function selftest() {
+  const base = liveInputs();
+  // 368: 덫 수를 **세어서 찍는다** — 전에는 라벨에 "13종" 을 손으로 적어 두었는데 실제로 도는 덫은
+  //      그보다 훨씬 많았다(366 의 H-3 과 같은 모양: 기록이 적은 수와 가드가 도는 수가 다르다).
+  //      ⑳(check:docs)이 이 수를 읽어 기록과 대조하므로, 찍는 모양은 `덫 N종` 이어야 한다.
+  let traps = 0;
+  // 370(366~368 리뷰 M-1): 368 은 라벨의 "13종" 을 **손으로 적은 총계**라고 보고 지웠는데,
+  //      그 13 은 `확인 가능한 완료 기준` **범주의 수**였고 343→344→347 에서 10→12→13 으로
+  //      함께 올려 온 값이다(사실 오인이었다 — `git log -L` 로 확인). 범주 수도 **세어서** 찍는다.
+  let verifiableTraps = 0;
+  const ok = (name, cond) => { traps += 1; if (!cond) { console.error(`[selftest] ${name} 덫 실패`); process.exit(1); } };
+  const okV = (name, cond) => { verifiableTraps += 1; ok(name, cond); };
+  // 340: 덫이 살아 있는 문서 글귀에 묶여 있으면, 그 글귀를 고친 날 치환이 헛돌고 덫은 조용히 약해진다
+  //      (305 에서 같은 사고를 겪고 적어 두었는데 글귀로 치환하는 덫이 그대로 남아 있었다).
+  //      sub() 는 **바꾼 것이 없으면 그 자리에서 멈춘다** — 면제 덫이 헛돌아 통과하는 길을 막는다.
+  const sub = (text, find, rep) => {
+    const out = text.replace(find, rep);
+    if (out === text) { console.error(`[selftest] 덫이 헛돌았다 — 문서에서 ${find} 를 찾지 못했다(덫을 지금 문서에 맞게 고치세요)`); process.exit(1); }
+    return out;
+  };
+  const with_ = over => checkGap({ ...base, ...over });
+  const bite = (name, over, re) => ok(name, with_(over).some(p => re.test(p)));
+
+  // 표 구조
+  bite('칸 하나가 밀린 행', { gap: sub(base.gap, '| P-5 | 재고 입출고 원장·실사·발주 제안 |', '| P-5 | 재고 입출고 원장·실사·발주 제안 | 군더더기 |') }, /칸이 밀리면/);
+  // 상태 기호
+  bite('상태 기호 없음', { gap: sub(base.gap, '| P-6 | 매출 지표 | ✅ 147·260 |', '| P-6 | 매출 지표 | 완료 147·260 |') }, /기호.*중 하나로 시작/);
+  // 없는 묶음 번호
+  bite('없는 묶음 번호', { gap: sub(base.gap, '✅ 221·264·279·302', '✅ 221·264·279·999') }, /묶음 999 를 근거로 적었는데/);
+  // 위치 칸의 없는 파일
+  bite('위치 칸의 없는 파일', { gap: sub(base.gap, '`refundRule.ts`', '`refundRuleGone.ts`') }, /위치 칸의 `refundRuleGone\.ts` 가 없다/);
+  // 개선 방법 칸의 제안 경로는 잡지 않는다(거짓 경보 금지)
+  ok('제안 경로 면제', !with_({}).some(p => /analytics\/rfm\.ts/.test(p)));
+  // 완료 기준의 없는 명령·스펙
+  // 덫을 **문서 문구가 아니라 줄 모양**에 건다 — 처음엔 P-4 행의 완료 기준 글을 그대로 적어 두었다가
+  // 305 에서 그 칸을 고치자 덫이 허공을 쳤다(가드의 덫이 낡으면 가드가 조용히 약해진다).
+  // 341(리뷰 L-1): 이 덫도 sub() 로 가져온다 — P-4 행이 없어지면 **조용히** 헛돌지 않고 멈춘다
+  const withFakeCmd = sub(base.gap, /^\| P-4 .*\|\s*$/m, m => m.replace(/\|\s*$/, '· 완료 기준은 npm run check:nope |'));
+  bite('없는 npm 명령', { gap: withFakeCmd }, /npm run check:nope` 가 package.json 에 없다/);
+  bite('없는 스펙 파일', { gap: sub(base.gap, 'month-view 스펙', 'month-view-gone.spec.ts 스펙') }, /month-view-gone\.spec\.ts` 가 e2e 에 없다/);
+  // 395(388~392 리뷰 H-1): "✅ 가 아닌 줄은 N개" 주장을 표에서 센 수와 대조
+  // 400(397~399 리뷰 H-1·H-2): 덫도 다시 짰다 — 바닥이 **자리**(승인 대기열)에 걸렸고,
+  //      주장은 **줄/행 + 은/는 + 수** 꼴로 좁혔다. 덫은 **스스로 세지 않는다**: 가드의 신고
+  //      문구에서 실측을 읽어 되먹인다(395 — 덫 안에서 따로 세면 셈법이 갈려 헛돈다).
+  const HOME_REL = 'docs/OWNER-APPROVAL-QUEUE.md';
+  const realNotDone = (() => {
+    const msg = with_({ claimDocs: [{ rel: 'q.md', text: '✅ 가 아닌 줄은 **1개**다' }] }).find(p => /실측과 다르다/.test(p));
+    return Number((/\*\*(\d+)개\*\*다/.exec(msg || '') || [])[1]);
+  })();
+  ok('실측을 신고 문구에서 읽어 온다', realNotDone > 0);
+  // 바닥이 걸린 자리는 **늘 채워서** 준다 — 그러지 않으면 모든 덫이 바닥 신고에 묻힌다
+  const homeOk = { rel: HOME_REL, text: `✅ 가 아닌 줄은 **${realNotDone}개**다` };
+  const claims = extra => ({ claimDocs: [homeOk, ...extra] });
+  const quiet = with_(claims([])).length;
+  bite('✅ 아닌 줄 수가 틀렸다', claims([{ rel: 'q.md', text: '✅ 가 아닌 줄은 **4개**다' }]), /✅ 가 아닌 줄은 \*\*\d+개\*\*다/);
+  ok('맞는 수는 조용하다', quiet === with_({ claimDocs: [] }).length);
+  ok('당시로 밝힌 과거 수는 면제', with_(claims([{ rel: 'q.md', text: '11-26 당시 ✅ 아닌 행은 23개' }])).length === quiet);
+  bite('한글 수사로 적은 수도 읽는다', claims([{ rel: 'q.md', text: '✅ 가 아닌 줄은 **네 개**다' }]), /실측과 다르다/);
+  bite('줄/행 표기와 굵게도 읽는다', claims([{ rel: 'q.md', text: '✅ 아닌 행은 7줄' }]), /실측과 다르다/);
+  // 398(393~396 리뷰 M-2): 열까지만 알던 한글 수사 — 실측이 22 인데 `스물두 개` 를 2 로도 못 읽고 지나갔다
+  bite('스물 단위 수사도 읽는다', claims([{ rel: 'q.md', text: '✅ 가 아닌 줄은 **서른세 개**다' }]), /실측과 다르다/);
+  ok('맞는 스물 단위 수사는 조용하다', (() => {
+    const word = { 20: '스물', 21: '스물한', 22: '스물두', 23: '스물세', 24: '스물네' }[realNotDone];
+    if (!word) return true; // 실측이 스물 단위가 아니면 이 덫은 해당 없음
+    return with_({ claimDocs: [{ rel: HOME_REL, text: `✅ 가 아닌 줄은 **${word} 개**다` }] }).length === with_({ claimDocs: [] }).length;
+  })());
+  // 398(리뷰 M-2): 낱말 변종 — 전에는 둘 다 **아무것도 대조하지 않고** 조용히 통과했다
+  bite('완료(✅)가 아닌 꼴도 읽는다', claims([{ rel: 'q.md', text: '완료(✅)가 아닌 행은 4개다' }]), /실측과 다르다/);
+  bite('미완 꼴도 읽는다', claims([{ rel: 'q.md', text: '미완 행은 4개다' }]), /실측과 다르다/);
+  // 400(리뷰 H-2): **평범한 문장**은 주장이 아니다 — 묶음마다 다시 쓰는 오너 문서 4곳이 대상이라
+  //      이 거짓 경보는 푸시 관문을 멈춘다. 매김꼴(단위 뒤에 바로 오는 수)과 `항목`·`사유` 단위를 뺀다.
+  for (const [name, line] of [
+    ['뜻이 반대인 문장', '미완 항목은 한 개도 없다.'],
+    ['넘긴다는 문장', '미완 항목 두 개를 다음 묶음으로 넘긴다.'],
+    ['부분을 가리키는 매김꼴', '완료가 아닌 행 세 개는 승인 대기다.'],
+    ['고쳤다는 문장', '미완료 상태 표시를 한 줄 고쳤다.'],
+    ['모았다는 문장', '미완 항목을 한 자리에 모았다'],
+    ['사유를 적었다는 문장', '완료가 아닌 사유 두 개를 적었다'],
+  ]) ok(`평범한 문장은 주장이 아니다 — ${name}`, with_(claims([{ rel: 'q.md', text: line }])).length === quiet);
+  // 400(리뷰 H-1): **바닥은 낱말이 아니라 자리에 걸린다** — 표시 낱말을 바꾸면 전에는 전부 조용했다
+  for (const [name, line] of [
+    ['✅ 표시가 없는', '✅ 표시가 없는 줄은 4개다'],
+    ['완료 안 된', '완료 안 된 행은 4개다'],
+    ['아직 닫지 않은', '아직 닫지 않은 행은 4개다'],
+    ['미처리', '미처리 행은 4개다'],
+  ]) bite(`대기열의 낱말을 바꾸면 바닥이 운다 — ${name}`, { claimDocs: [{ rel: HOME_REL, text: line }] }, /한 개도\*\* 읽지 못했다/);
+  // 400(리뷰 M-5): 닫지 않은 펜스로 대기열 전체가 가려져도 바닥이 운다(전에는 조용히 통과했다)
+  bite('펜스로 대기열을 가리면 바닥이 운다', { claimDocs: [{ rel: HOME_REL, text: '```\n✅ 가 아닌 줄은 4개다\n' }] }, /한 개도\*\* 읽지 못했다/);
+  bite('대기열 자체가 없으면 바닥이 운다', { claimDocs: [{ rel: 'q.md', text: '아무 말' }] }, /를 읽지 못했다 — ⑨ 의 바닥이 걸려 있는 자리다/);
+  // 서버 테스트 0건 주장
+  bite('서버 테스트 0건 주장', { gap: sub(base.gap, /서버 자동 테스트는 node 내장 러너 \*\*\d+건\*\*/, '서버 자동 테스트 0건') }, /사실이 아니다/);
+  ok('표의 항목 이름 속 0건 은 잡지 않는다', !with_({}).some(p => /0건/.test(p)));
+  ok('서버 테스트가 정말 없으면 0건은 사실', !checkGap({ ...base, gap: sub(base.gap, /서버 자동 테스트는 node 내장 러너 \*\*\d+건\*\*/, '서버 자동 테스트 0건'), hasServerTests: false }).some(p => /사실이 아니다/.test(p)));
+  // 343: 완료 기준이 확인 가능한지
+  okV('스펙 이름이 있으면 인정', verifiable('month-view 스펙', n => n === 'month-view.spec.ts'));
+  okV('확장자까지 적어도 인정', verifiable('`receipt.spec.ts`(PDF 저장)', n => n === 'receipt.spec.ts'));
+  okV('lib-units 는 인정', verifiable('lib-units 공식 고정', () => false));
+  okV('npm 명령은 인정', verifiable('npm run test:outbox 1건', () => false));
+  okV('"스펙" 만 적으면 거절', !verifiable('스펙', () => false));
+  okV('비운 칸도 거절', !verifiable('—', () => false));
+  okV('빈 문자열도 거절', !verifiable('', () => false));
+  // 347(리뷰 L-4): 완료 기준 열이 없는 표의 ✅ 행
+  bite('기준 열 없는 표의 ✅', { gap: base.gap + '\n\n| # | 항목 | 상태 |\n|---|---|---|\n| Z-1 | 예시 | ✅ 343 |\n' }, /"완료 기준" 열이 없다/);
+  okV('"E2E" 만 적으면 거절', !verifiable('PC·모바일 E2E', () => false));
+  okV('확장자 없는 spec 도 인정', verifiable('(photo-backup.spec)', n => n === 'photo-backup.spec.ts'));
+  okV('괄호가 붙은 이름도 인정', verifiable('cancel-reason(사유 칩·복구)', n => n === 'cancel-reason.spec.ts'));
+  okV('괄호가 붙었어도 파일이 없으면 거절', !verifiable('무언가(설명)', () => false));
+  okV('없는 스펙 이름은 거절', !verifiable('nope 스펙', () => false));
+  // 요약의 유령 코드
+  bite('요약의 유령 항목', { gap: sub(base.gap, '5. C-8/M-4 수신 동의', '5. C-99/M-4 수신 동의') }, /요약\(8절\)이 C-99/);
+  // 311(리뷰 L-1·L-2): 펜스 안 예시 표와 단위가 붙은 숫자는 잡지 않는다
+  ok('코드 펜스 면제', !with_({ gap: base.gap + '\n\n```markdown\n| # | 항목 | 상태 |\n|---|---|---|\n| X-1 | 예시 | 대기 |\n```\n' }).some(p => /상태 칸이|칸이 밀리면/.test(p)));
+  ok('단위 붙은 숫자 면제', !with_({ gap: sub(base.gap, '✅ 221·264·279·302·305', '✅ 221·264·279·302·305 (표는 500행까지)') }).some(p => /묶음 500/.test(p)));
+  // 처음 짰을 때 낸 거짓 경보 두 가지가 다시 생기지 않게
+  ok('이스케이프한 파이프는 칸을 나누지 않는다', !with_({}).some(p => /칸이 밀리면/.test(p)));
+  ok('승인 번호는 유령 항목이 아니다', !with_({}).some(p => /A-15|B-2/.test(p)));
+  // 멀쩡한 상태에서는 0건
+  const live = with_({});
+  ok('지금 표는 통과', live.length === 0 || (console.error(live.join('\n')), false));
+
+  console.log(`[check-gap-claims] selftest OK — 덫(코드 펜스·단위 붙은 숫자·밀린 칸·상태 기호·없는 묶음·위치 파일·제안 경로 면제·없는 명령·없는 스펙·0건 주장 2종·유령 항목·이스케이프 파이프·승인 번호·항목 이름 속 0건·확인 가능한 완료 기준 ${verifiableTraps}종) 통과 — 덫 ${traps}종(**이 수는 세어서 찍는다** — 손으로 적지 말 것, 366 리뷰 H-3)`);
+}
+
+const problems = (() => {
+  if (process.argv.includes('--selftest')) { selftest(); return []; }
+  return checkGap({ ...liveInputs(), log: m => console.log(`[check-gap-claims] ${m}`) });
+})();
+
+if (problems.length > 0) {
+  console.error(`[check-gap-claims] GAP 표가 사실과 다른 곳 ${problems.length}건:`);
+  for (const p of problems) console.error(`  - ${p}`);
+  console.error('\nGAP 표는 "다음에 무엇을 할지" 를 고르는 근거다 — 낡은 표는 계획을 낡게 만든다.');
+  process.exit(1);
+}
+if (!process.argv.includes('--selftest')) {
+  console.log('[check-gap-claims] OK — 표 구조·상태 기호·묶음 번호·위치 파일·완료 기준 명령/스펙·요약 항목 전부 확인');
+}
