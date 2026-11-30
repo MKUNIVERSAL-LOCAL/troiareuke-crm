@@ -240,6 +240,10 @@ function measureBatchMinutes(roadmap, gitLog = gitLogOnce) {
  * 오너에게 2~4배 비관적인 답이 가 있었다. 사람이 적은 수에 기계를 붙인다(412 와 같은 이유).
  * 허용 오차는 **8분**이다 — 묶음이 쌓이면 중앙값은 천천히 움직이므로 그보다 벌어지면 낡은 것이다.
  */
+// 419(414~416 리뷰 M-2): 이 8분이 **영업일로 얼마인지** 적어 둔다 — 52단위 × 8분 ÷ 60 × 1.33 ÷ 6시간
+//      = 약 **1.5 영업일**이다. 즉 9-4 가 "중앙 33분" 이라고 적은 동안 참값이 25~41분일 수 있고,
+//      오너가 읽는 영업일은 그만큼 흔들린다. 좁히려면 묶음마다 9-4 를 다시 적어야 하므로(기록 비용),
+//      **대신 "언제 잰 수인가" 를 요구**한다(398 규칙).
 const UNIT_TOL = 8;
 function unitClaimProblems(gap, measured, log) {
   const out = [];
@@ -247,6 +251,12 @@ function unitClaimProblems(gap, measured, log) {
   if (sec === null) {
     out.push(`${GAP}: 단위 실측 절(\`### 9-4.\`)을 찾지 못했다 — ⑪ 이 1단위가 몇 분인지 대조하지 않는다(제목을 바꿨는가?, 416)`);
     return out;
+  }
+  // 419(398 규칙): 이 수는 묶음이 쌓이면 움직인다 — **언제 잰 수인지**를 글자로 요구한다.
+  //      398 이 "언제 잰 수인지 함께 적는다" 를 세운 뒤에도 416 은 9-4 에 그 날짜를 적지 않았고,
+  //      리뷰가 "같은 푸시 안에서 이미 낡았다" 를 세 수에서 찾았다(M-1).
+  if (!/(\d{4}-\d{2}-\d{2})[^\n]{0,60}기준/.test(sec)) {
+    out.push(`${GAP}: 9-4 에 **언제 잰 수인지**가 없다(YYYY-MM-DD … 기준 꼴) — 이 수는 묶음이 쌓이면 움직인다(398 규칙, 419)`);
   }
   const mid = /구현 묶음 중앙 \*\*(\d+)분\*\*/.exec(sec);
   const p90 = /9할 \*\*(\d+)분\*\*/.exec(sec);
@@ -713,6 +723,9 @@ function selftest() {
     bite('9할 값이 틀리면 운다', { batchMinutes: { ...m, p90: 120 } }, /9할 \*\*\d+분\*\*" 이라고 적었는데/);
     bite('9-4 절이 사라지면 운다', { gap: base.gap.replace('### 9-4.', '### 9-9.'), batchMinutes: m }, /단위 실측 절/);
     bite('9-4 에서 수를 읽지 못하면 운다', { gap: base.gap.replace(/구현 묶음 중앙 \*\*\d+분\*\*/, '구현 묶음은 짧다'), batchMinutes: m }, /읽지 못했다 — ⑪ 이 아무것도 대조하지 않는다/);
+    // 419(398 규칙): 잰 시각이 없으면 운다 — 날짜를 지우고 확인한다
+    bite('9-4 에 잰 시각이 없으면 운다', { gap: base.gap.replace(/\d{4}-\d{2}-\d{2}([^\n]{0,60}기준)/g, '언젠가$1'), batchMinutes: m }, /언제 잰 수인지/);
+    ok('잰 시각이 있으면 조용하다', !with_({ batchMinutes: m }).some(p => /언제 잰 수인지/.test(p)));
     ok('git 을 못 돌리면 신고하지 않는다(환경 차이)', with_({ batchMinutes: { kind: 'no-git' } }).every(p => !/9-4|단위 실측 절/.test(p)));
     bite('해시를 한 개도 못 읽으면 신고한다', { batchMinutes: { kind: 'no-hashes' } }, /커밋 해시를 한 개도 읽지 못해/);
     ok('표본이 적으면 신고하지 않는다(환경 차이)', with_({ batchMinutes: { kind: 'too-few', n: 3 } }).every(p => !/9-4|단위 실측 절/.test(p)));
