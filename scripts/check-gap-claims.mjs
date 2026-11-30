@@ -32,6 +32,7 @@
  *
  * `--selftest` 는 아래 덫으로 검사가 정말 무는지 본다(게이트에서 본검사와 함께 돈다).
  */
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -172,6 +173,93 @@ function pastMark(text, at) {
  * 세는 법: 9-2 표의 산정 수를 더해 9-2 선언과, 9-3 표의 "N단위" 를 더해 전체 선언과, 그리고
  * 9-1 + 9-2 가 전체와 같은지 본다. `8+` 처럼 `+` 가 붙은 수는 **그 수 그대로** 센다(Q-5).
  */
+/**
+ * 묶음 하나가 실제로 몇 분이었나 — **커밋 시각**으로 잰다 (416).
+ *
+ * 로드맵 묶음 줄의 `커밋 <hash>` 를 읽어 **번호가 이어지는 쌍의 커밋 시각 차이**를 그 묶음의
+ * 시간으로 본다(구현 + 스펙 + 게이트 + 기록이 다 들어간 값이다). 3시간을 넘는 간격은 묶음 시간이
+ * 아니라 **세션 사이의 쉬는 시간**이라 뺀다. `src`·`e2e`·`server`·`electron`·`android`·`ios` 를
+ * 고친 묶음만 **구현 묶음**으로 센다.
+ *
+ * 얕은 복제(CI 의 `actions/checkout` 기본값)에는 그 커밋이 없다 — 그때는 `null` 을 돌려주고
+ * ⑪ 이 **찍기만** 한다(환경 차이는 찍고, 기록 문제만 신고한다).
+ */
+function measureBatchMinutes(roadmap) {
+  let out;
+  try {
+    out = execFileSync('git', ['log', '--name-only', '--format=%x01%H %ct'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  } catch { return null; }
+  const time = new Map(), impl = new Map();
+  for (const chunk of out.split(String.fromCharCode(1)).slice(1)) {
+    const nl = chunk.indexOf(String.fromCharCode(10));
+    const head = (nl < 0 ? chunk : chunk.slice(0, nl)).trim().split(/\s+/);
+    if (head.length < 2) continue;
+    const files = (nl < 0 ? [] : chunk.slice(nl + 1).split(String.fromCharCode(10))).filter(Boolean);
+    time.set(head[0], Number(head[1]) * 1000);
+    impl.set(head[0], files.some(f => /^(src|e2e|server|electron|android|ios)\//.test(f)));
+  }
+  const short = new Map();
+  for (const sha of time.keys()) short.set(sha.slice(0, 7), sha);
+  const rows = [];
+  for (const line of roadmap.split(/\r?\n/)) {
+    const m = /^- \[x\] (\d+) — /.exec(line);
+    if (!m) continue;
+    const h = /커밋 ([0-9a-f]{7,40})\b/.exec(line);
+    if (!h) continue;
+    const full = short.get(h[1].slice(0, 7));
+    if (full) rows.push({ n: Number(m[1]), sha: full });
+  }
+  rows.sort((a, b) => a.n - b.n);
+  const mins = [];
+  for (let i = 1; i < rows.length; i += 1) {
+    const prev = rows[i - 1], cur = rows[i];
+    if (cur.n !== prev.n + 1) continue;
+    const min = (time.get(cur.sha) - time.get(prev.sha)) / 60000;
+    if (min <= 0 || min > 180) continue;
+    if (impl.get(cur.sha)) mins.push(min);
+  }
+  if (mins.length < 30) return null; // 너무 적으면 "쟀다" 고 말할 수 없다(얕은 복제·새 저장소)
+  mins.sort((a, b) => a - b);
+  const q = p => mins[Math.min(mins.length - 1, Math.floor(mins.length * p))];
+  return { n: mins.length, median: Math.round(q(0.5)), p90: Math.round(q(0.9)) };
+}
+
+/**
+ * ⑪ 9-4 가 적은 "구현 묶음 중앙 N분·9할 N분" 을 실측과 대조한다 (416).
+ *
+ * 왜: 9절의 **시간·영업일 전부가** 1단위가 몇 분인가에 걸려 있는데, 405~415 는 그 값을 "1~2시간"
+ * 이라고 **손으로** 적고 있었다. 416 에서 커밋 시각으로 재니 구현 묶음 **중앙 32분**이었다 —
+ * 오너에게 2~4배 비관적인 답이 가 있었다. 사람이 적은 수에 기계를 붙인다(412 와 같은 이유).
+ * 허용 오차는 **8분**이다 — 묶음이 쌓이면 중앙값은 천천히 움직이므로 그보다 벌어지면 낡은 것이다.
+ */
+const UNIT_TOL = 8;
+function unitClaimProblems(gap, measured, log) {
+  const out = [];
+  const sec = sectionBody(gap, '### 9-4.', '9-4');
+  if (sec === null) {
+    out.push(`${GAP}: 단위 실측 절(\`### 9-4.\`)을 찾지 못했다 — ⑪ 이 1단위가 몇 분인지 대조하지 않는다(제목을 바꿨는가?, 416)`);
+    return out;
+  }
+  const mid = /구현 묶음 중앙 \*\*(\d+)분\*\*/.exec(sec);
+  const p90 = /9할 \*\*(\d+)분\*\*/.exec(sec);
+  if (!mid || !p90) {
+    out.push(`${GAP}: 9-4 에서 "구현 묶음 중앙 **N분**" 또는 "9할 **N분**" 을 읽지 못했다 — ⑪ 이 아무것도 대조하지 않는다(416)`);
+    return out;
+  }
+  if (!measured) {
+    log(`⑪ 단위 실측 — 이 작업 트리에서는 **재지 못했다**(얕은 복제인가?) · 적힌 수 중앙 ${mid[1]}분 · 9할 ${p90[1]}분`);
+    return out;
+  }
+  log(`⑪ 단위 실측 — 구현 묶음 ${measured.n}개 · 중앙 ${measured.median}분(적힘 ${mid[1]}) · 9할 ${measured.p90}분(적힘 ${p90[1]})`);
+  if (Math.abs(measured.median - Number(mid[1])) > UNIT_TOL) {
+    out.push(`${GAP}: 9-4 가 "구현 묶음 중앙 **${mid[1]}분**" 이라고 적었는데 커밋 시각으로 다시 재면 **${measured.median}분**이다(${measured.n}개) — 9절의 시간·영업일이 이 수에 걸려 있다(416)`);
+  }
+  if (Math.abs(measured.p90 - Number(p90[1])) > UNIT_TOL) {
+    out.push(`${GAP}: 9-4 가 "9할 **${p90[1]}분**" 이라고 적었는데 다시 재면 **${measured.p90}분**이다(${measured.n}개) — 윗값이 영업일 상한을 정한다(416)`);
+  }
+  return out;
+}
+
 function effortSumProblems(gap) {
   const out = [];
   // 414(410~413 리뷰 H-2): 412 는 `gap.slice(at9)` 로 **문서 끝까지** 보면서 "9절" 이라고 적었고,
@@ -225,7 +313,7 @@ function effortSumProblems(gap) {
   out.total = dTotal;
   return out;
 }
-function checkGap({ gap, roadmap, pkg, hasServerTests, specExists, scriptExists, fileExists, claimDocs = [], log = () => {} }) {
+function checkGap({ gap, roadmap, pkg, hasServerTests, specExists, scriptExists, fileExists, claimDocs = [], batchMinutes = null, log = () => {} }) {
   const problems = [];
   const tables = tablesOf(gap);
   const codes = new Set();
@@ -400,6 +488,8 @@ function checkGap({ gap, roadmap, pkg, hasServerTests, specExists, scriptExists,
     log(`⑩ 9절 공수 산수 — 전체 ${found.total ?? '?'}단위 · 어긋남 ${found.length}건`);
     for (const p of found) problems.push(p);
   }
+  // ⑪ 단위의 실측 (416)
+  for (const p of unitClaimProblems(gap, batchMinutes, log)) problems.push(p);
   if (!pkg) problems.push('package.json 을 읽지 못했다');
   return problems;
 }
@@ -418,6 +508,7 @@ function liveInputs() {
     specExists: name => fs.existsSync(path.join(ROOT, 'e2e', name)),
     scriptExists: name => Boolean(pkg.scripts?.[name]),
     fileExists: exists,
+    batchMinutes: measureBatchMinutes(read(ROADMAP)),
   };
 }
 
@@ -585,6 +676,16 @@ function selftest() {
     const subtotalRow = '| 소계 | — | **30단위** | 참고 |' + String.fromCharCode(10);
     const withSubtotal = i93 >= 0 ? base.gap.slice(0, i93) + subtotalRow + String.fromCharCode(10) + base.gap.slice(i93) : base.gap;
     ok('9-2 안의 소계 줄은 9-3 합에 안 섞인다', !with_({ gap: withSubtotal }).some(p => /9-3 표의 행을 더하면/.test(p)));
+  }
+  // 416: ⑪ 단위의 실측 — 9절의 시간·영업일 전부가 이 수에 걸려 있다
+  {
+    const m = { n: 81, median: 32, p90: 48 };
+    ok('지금 9-4 의 수는 실측과 맞는다', with_({ batchMinutes: base.batchMinutes }).every(p => !/9-4 가/.test(p)));
+    bite('중앙값이 틀리면 운다', { batchMinutes: { ...m, median: 75 } }, /구현 묶음 중앙 \*\*\d+분\*\*" 이라고 적었는데/);
+    bite('9할 값이 틀리면 운다', { batchMinutes: { ...m, p90: 120 } }, /9할 \*\*\d+분\*\*" 이라고 적었는데/);
+    bite('9-4 절이 사라지면 운다', { gap: base.gap.replace('### 9-4.', '### 9-9.'), batchMinutes: m }, /단위 실측 절/);
+    bite('9-4 에서 수를 읽지 못하면 운다', { gap: base.gap.replace(/구현 묶음 중앙 \*\*\d+분\*\*/, '구현 묶음은 짧다'), batchMinutes: m }, /읽지 못했다 — ⑪ 이 아무것도 대조하지 않는다/);
+    ok('재지 못하면 신고하지 않는다(환경 차이)', with_({ batchMinutes: null }).every(p => !/9-4|단위 실측 절/.test(p)));
   }
   // 414: ⑩ 의 로그가 **읽은 전체 수**를 찍는지 — 검사와 다른 경로로 수를 구하면(412 가 그랬다)
   //      로그와 검사가 어긋나고, 아무 수도 못 읽으면 조용히 잠든다(364).
