@@ -22,6 +22,10 @@
  *
  * 하지 않는 것: 실제 릴리스 단계 실행(빌드·게시·NAS)·네트워크. `--dry-run` 과 존재 확인뿐이다.
  *
+ * 한계(415): 주석 지우기는 **정규식 리터럴을 앞 글자로 짐작**한다 — `return /…/` 처럼 **낱말 뒤의**
+ *   정규식은 나누기로 본다(그 안에 `//` 가 있으면 그 줄의 나머지를 주석으로 읽는다). 러너에는 그런
+ *   자리가 없다. 일부러 쪼개 숨기는 꼴(`'npm' + '.cmd'`)도 그대로 한계다.
+ *
  * `--selftest` 는 아래 덫으로 검사가 정말 무는지 본다.
  */
 import { execFileSync } from 'node:child_process';
@@ -38,15 +42,63 @@ const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
  * 주석을 지운다 — 410(406~408 리뷰 L-1): 407 은 **줄 머리만** 봐서 별표 없는 블록 주석 줄과
  * 템플릿 리터럴 데이터에서 거짓 경보를 냈다(리뷰가 둘 다 재현). 블록 주석을 짝지어 지운다.
  */
+const REGEX_AFTER = new Set(["", "(", ",", "=", ":", "[", "!", "&", "|", "?", "{", "}", ";", "+", "-", "*", "%", "<", ">", "~", "^"]);
+
 function stripComments(src) {
   // 410 에서 한 번 틀렸다: `/\/\/.*$/` 는 **CRLF 에서 안 맞는다** — `.` 가 `\r` 을 넘지 못하고 `$` 는
   //      `\r` 앞에서 끝이 아니다. 그래서 `//` 주석이 그대로 남아 실물 러너의 403 주석("`.cmd` 를 …")에
   //      거짓 경보가 났다. **403 ②(CRLF 로 가드가 영구 실패)와 같은 부류를 내가 또 만든 것**이다.
   //      줄끝을 먼저 떼고, `$` 없이 줄 끝까지 지운다.
-  return src
-    .replace(/\r\n/g, '\n')
-    .replace(/\/\*[\s\S]*?\*\//g, '')
-    .split('\n').map(l => l.replace(/\/\/.*/, '')).join('\n');
+  // 415(410~413 리뷰 M-1): 그 두 정규식은 **문자열 안의 `//`·`/*` 도 주석으로 보았다** — 러너에
+  //      URL 한 줄(`'https://crm-update…'`)이 생기는 날 **그 줄의 나머지 코드가 지워져** ⑤ 와 M-1
+  //      대조가 함께 눈이 멀었다(리뷰가 변이로 실측: `npm.cmd` 를 직접 띄우는 자리가 조용히 통과).
+  //      양쪽이 같은 결과를 세므로 대조로도 드러나지 않았다. 글자 단위로 읽어 **문자열·템플릿·
+  //      정규식 리터럴은 그대로 두고 주석만** 지운다.
+  const s = src.replace(/\r\n/g, String.fromCharCode(10));
+  let out = '';
+  let i = 0;
+  let prev = ''; // 마지막 의미 있는 글자 — 나누기와 정규식 리터럴을 가른다
+  while (i < s.length) {
+    const c = s[i], d = s[i + 1];
+    if (c === '/' && d === '/') { while (i < s.length && s[i] !== String.fromCharCode(10)) i += 1; continue; }
+    if (c === '/' && d === '*') {
+      i += 2;
+      while (i < s.length && !(s[i] === '*' && s[i + 1] === '/')) i += 1;
+      i += 2;
+      continue;
+    }
+    if (c === String.fromCharCode(34) || c === String.fromCharCode(39) || c === String.fromCharCode(96)) {
+      out += c; i += 1;
+      while (i < s.length) {
+        if (s[i] === String.fromCharCode(92)) { out += s.slice(i, i + 2); i += 2; continue; }
+        out += s[i];
+        const end = s[i] === c;
+        i += 1;
+        if (end) break;
+      }
+      prev = c;
+      continue;
+    }
+    if (c === '/' && REGEX_AFTER.has(prev)) {
+      out += c; i += 1;
+      let inClass = false;
+      while (i < s.length) {
+        if (s[i] === String.fromCharCode(92)) { out += s.slice(i, i + 2); i += 2; continue; }
+        if (s[i] === '[') inClass = true;
+        else if (s[i] === ']') inClass = false;
+        const done = (s[i] === "/" && !inClass) || s[i] === String.fromCharCode(10);
+        out += s[i];
+        i += 1;
+        if (done) break;
+      }
+      prev = '/';
+      continue;
+    }
+    out += c;
+    if (!/\s/.test(c)) prev = c;
+    i += 1;
+  }
+  return out;
 }
 
 /**
@@ -57,9 +109,11 @@ function stripComments(src) {
  */
 function targetsOf(src) {
   const code = stripComments(src);
-  const pick = (fn, re) => [...code.matchAll(re)].map(m => m[1]);
-  const npmNames = pick('npm', /npm\(\s*['"`]([^'"`]+)['"`]\s*\)/g);
-  const nodeFiles = pick('node', /node\(\s*['"`]([^'"`]+)['"`]/g);
+  // 415(리뷰 L-1): 410 이 넣은 첫 인자(`fn`)는 **어디에도 쓰이지 않았다** — 호출부가 죽은 글자를
+  //      넘기고 있었다(§2 쓰레기코드 방지). 뗐다.
+  const pick = re => [...code.matchAll(re)].map(m => m[1]);
+  const npmNames = pick(/npm\(\s*['"`]([^'"`]+)['"`]\s*\)/g);
+  const nodeFiles = pick(/node\(\s*['"`]([^'"`]+)['"`]/g);
   // 호출 자리 수 — 인용부호가 없는(변수) 인자도 세진다
   const npmCalls = (code.match(/\bnpm\(/g) || []).length;
   const nodeCalls = (code.match(/\bnode\(/g) || []).length;
@@ -93,7 +147,7 @@ function npmHelperShape(src) {
   return { found: true, shell: /shell\s*:\s*true/.test(line), line };
 }
 
-function pathProblems({ src, scriptExists, fileExists, steps, spawnWorks, ranDryRun = true }) {
+function pathProblems({ src, scriptExists, fileExists, steps, spawnWorks, ranDryRun }) {
   const out = [];
   const { npmNames, nodeFiles, npmCalls, nodeCalls } = targetsOf(src);
   if (npmNames.length === 0 && nodeFiles.length === 0) {
@@ -125,8 +179,12 @@ function pathProblems({ src, scriptExists, fileExists, steps, spawnWorks, ranDry
   // 413(406~408 리뷰 L-4): 407 은 **돌지 않는 것**과 **문구가 바뀐 것**을 같은 말로 신고해,
   //      exit 0 인데 출력 문구만 바뀐 경우에도 "아예 돌지 않는 상태" 라고 적어 고치는 사람을
   //      엉뚱한 곳으로 보냈다. 두 경우를 나눠 적는다.
+  // 415(리뷰 L-6): 413 은 `ranDryRun = true`(= "성공했다")를 기본값으로 두어, 넘기기를 빠뜨린
+  //      호출부가 생기면 **실패를 "성공했지만 문구가 바뀌었다" 로** 신고하게 되어 있었다. 기본값을
+  //      떼고 모르면 모른다고 적는다.
   if (steps === null && ranDryRun === false) out.push(`${RUNNER} --dry-run 이 **실패했다** — 릴리스 러너가 아예 돌지 않는 상태다(407)`);
-  else if (steps === null) out.push(`${RUNNER} --dry-run 은 **성공했지만** 단계 수를 읽지 못했다 — 출력 문구가 바뀌었는가?(가드의 \`단계 N개\` 읽기를 맞추세요, 413)`);
+  else if (steps === null && ranDryRun === true) out.push(`${RUNNER} --dry-run 은 **성공했지만** 단계 수를 읽지 못했다 — 출력 문구가 바뀌었는가?(가드의 \`단계 N개\` 읽기를 맞추세요, 413)`);
+  else if (steps === null) out.push(`${RUNNER} --dry-run 을 **돌렸는지조차 알 수 없다** — 호출부가 \`ranDryRun\` 을 넘기지 않았다(415)`);
   else if (steps < 1) out.push(`${RUNNER} --dry-run 이 단계 0개를 냈다 — 0개 완료를 성공처럼 보이지 않게 하려면 이 자리에서 멈춘다(407)`);
   if (spawnWorks === false) {
     out.push(`이 Node(${process.version})에서 **러너가 쓰는 방식으로 npm 을 띄울 수 없다** — 릴리스가 첫 단계에서 죽는다. 2026-11-30 실사고와 같은 모양이다(407)`);
@@ -187,6 +245,19 @@ function selftest() {
   ok('별표 없는 블록 주석 줄은 잡지 않는다', cmdLiterals("/*\n전에는 'npm.cmd' 를 띄웠다\n*/\nconst x = 1;").length === 0);
   bite('경로가 붙은 .cmd 도 잡는다', { src: base.src + "\nconst p = './npm.cmd';\n" }, /직접 띄우는 자리가 있다/);
   ok('주석 안의 npm.cmd 는 잡지 않는다', cmdLiterals("// 전에는 'npm.cmd' 를 띄웠다\nconst x = 1;").length === 0);
+  // 415(410~413 리뷰 M-1): **문자열 안의** 주석 기호가 그 줄의 코드를 지우던 자리 — 리뷰가 세 모양으로 실측했다
+  {
+    const q = String.fromCharCode(39);
+    const url = `const u = ${q}https://crm-update.mkcorp.familyds.com${q}; const p = ${q}./npm.cmd${q};`;
+    ok('URL 과 같은 줄의 .cmd 도 본다', cmdLiterals(url).length === 1);
+    const blockish = `const a = ${q}/*${q}; const p = ${q}./npm.cmd${q}; const b = ${q}*/${q};`;
+    ok('문자열 안의 블록 주석 기호에 속지 않는다', cmdLiterals(blockish).length === 1);
+    const ghost = `const u = ${q}see https://x${q}; const dead = () => npm(GHOST);`;
+    bite('URL 과 같은 줄의 변수 인자도 드러난다', { src: base.src + String.fromCharCode(10) + ghost }, /호출이 \d+곳인데 이름을 읽은 것은/);
+    ok('정규식 리터럴 안은 그대로 둔다', stripComments(`const re = /a\\/\\/b/; const p = ${q}./npm.cmd${q};`).includes(q + './npm.cmd' + q));
+  }
+  // 415(리뷰 L-6): 호출부가 `ranDryRun` 을 빠뜨리면 **모른다고** 말한다(전에는 "성공했다" 로 보았다)
+  bite('돌렸는지 모르면 그렇게 말한다', { steps: null, ranDryRun: undefined }, /돌렸는지조차 알 수 없다/);
   ok('지금 릴리스 경로는 통과', with_({}).length === 0 || (console.error(with_({}).join('\n')), false));
 
   console.log(`[check-release-path] selftest OK — 덫 ${traps}종(**이 수는 세어서 찍는다** — 손으로 적지 말 것, 366 리뷰 H-3)`);
