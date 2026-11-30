@@ -3,7 +3,7 @@ import { formatPrice, formatWon, formatPhoneInput, matchesSearch, parseISODate, 
 import { splitPercent } from '../src/lib/percent';
 import { renameTagInSegments } from '../src/lib/segmentFilterRule';
 import { summarizeRebook, describeRebookSummary, entriesInMonth, sanitizeRebookLog, trimRebookLog, rebookKey, MAX_REBOOK_LOG, type RebookLogEntry, entryDay } from '../src/lib/rebookStatsRule';
-import { reasonOptions, labelFor, isPresetReason, normalizeReasonText, summarizeReasons, describeReasonSummary, compareReasonMonths, describeReasonTrend, reasonLines, MAX_REASON_TEXT } from '../src/lib/cancelReasonRule';
+import { reasonOptions, labelFor, isPresetReason, normalizeReasonText, summarizeReasons, describeReasonSummary, compareReasonMonths, describeReasonTrend, reasonLines, summaryMonths, MAX_REASON_TEXT } from '../src/lib/cancelReasonRule';
 import { parseCountedQty, buildCountRows, countSummary, rowsToSave, describeCountSummary, countNote, zeroingRows, describeStockDrift, describeStockSkips } from '../src/lib/stockCountRule';
 import { diffReservation, statusChange, describeChange, describeEntryHead, sanitizeHistory, trimHistory, historyFor, statusLabel, MAX_PER_RESERVATION, type HistoryEntry } from '../src/lib/reservationHistoryRule';
 import { reorderSuggestions, reorderListText, describeReorderRow, REORDER_EMPTY } from '../src/lib/reorderRule';
@@ -2513,6 +2513,15 @@ test('취소 사유 추세 — 지난달 자료가 없으면 비교하지 않는
 
     // ㉣ 달이 하나뿐이어도 그 줄이 추세를 받는다
     expect(reasonLines(['2026-12'], lineFor([]))).toEqual(['2026-12 +추세']);
+
+  // ── 달의 순서 · 보고 있는 달이 먼저 (439, 427~430 리뷰 M-5) ──
+    // 424 가 고친 핵심이 **예약 화면 스펙의 조건부 단정** 하나에만 걸려 있었다 — 앵커 달이 오늘의
+    // 달과 같을 때만 돌아, 2026~2030 전수 1826일 중 **827일(45.3%)만** 돈다(다시 셌다). 순서
+    // 규칙을 떼어내 여기서 **날짜와 무관하게** 못 박는다.
+    expect(summaryMonths('2026-12', ['2026-11', '2026-12'])).toEqual(['2026-12', '2026-11']); // 앵커가 맨 앞
+    expect(summaryMonths('2026-11', ['2026-11', '2026-12'])).toEqual(['2026-11', '2026-12']); // 순서는 그대로
+    expect(summaryMonths('2026-12', ['2026-12'])).toEqual(['2026-12']); // 한 달뿐이면 하나만(중복 없음)
+    expect(summaryMonths('2027-01', ['2026-12', '2026-11'])).toEqual(['2027-01', '2026-12', '2026-11']); // 앵커가 보이는 달에 없어도 맨 앞
 
 });
 

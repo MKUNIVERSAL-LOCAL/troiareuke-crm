@@ -2,7 +2,7 @@
 import { useSearchParams, useNavigate } from 'react-router-dom';
 import { askConfirm, askConfirmWithChoice } from '../../lib/confirmDialog';
 // 취소·노쇼 사유 (244, GAP R-10 후속) — 규칙은 순수 cancelReasonRule, 저장은 설정 행(cancelReasons)
-import { reasonOptions, labelFor, summarizeReasons, describeReasonSummary, compareReasonMonths, describeReasonTrend, reasonLines } from '../../lib/cancelReasonRule';
+import { reasonOptions, labelFor, summarizeReasons, describeReasonSummary, compareReasonMonths, describeReasonTrend, reasonLines, summaryMonths } from '../../lib/cancelReasonRule';
 import { previousMonth } from '../../lib/format';
 import { saveReason, reasonOf, monthCancelFacts } from '../../lib/cancelReasons';
 import { describePrefLoss } from '../../lib/prefLandedRule'; // 사유가 정말 남았는지 (290, 리뷰 M-3)
@@ -377,7 +377,7 @@ export default function Reservations() {
       : [anchorMonth];
     // 430(420~425 리뷰 L-5): 뒤의 `filter` 는 **언제나 참**이었다 — 앵커 달은 그 주 7일에 늘 들어
     //      있으므로 걸러낼 것이 없다(죽은 조건, CLAUDE.md §2). 뗐다.
-    const pcMonths = [anchorMonth, ...weekMonths.filter(m => m !== anchorMonth)];
+    const pcMonths = summaryMonths(anchorMonth, weekMonths);
     // 430(리뷰 M-7): 추세 꼬리말을 **색인 0**(앵커 달)에만 붙였더니, **앵커 달에 취소·노쇼가 0건**
     //      이면 그 줄이 걸러진 뒤 남는 줄에는 꼬리말이 **아예 없었다**(달이 바뀐 직후 흔한 상태다).
     //      253 이 세운 뜻("숫자 하나로는 많은지 알 수 없다")이 그 경우에 깨진다 — 그래서 **살아남은
