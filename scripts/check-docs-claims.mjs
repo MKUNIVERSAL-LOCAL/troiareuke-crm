@@ -1008,9 +1008,16 @@ function selftest() {
       trap('한 등급만 적은 부분도 더한다', reviewSumProblems('s.md', '**378~380 분**(HIGH 1·MED 5·LOW 11)은 382(HIGH 1·MED 3·LOW 3)·384(MED 2·LOW 3)·385(LOW 5)에서').length === 0);
       trap('수가 없는 괄호는 부분이 아니다', reviewSumProblems('s.md', '**381~383 분**(HIGH 2·MED 5·LOW 7)은 386(가드)·387(기록)에서').length === 0);
       // 396(리뷰 M-1): 같은 뜻의 다른 낱말도 본다
+      // 397(리뷰 M-4): **완료된 과거 서술**은 주장이 아니다(396 이 낸 거짓 경보 셋).
+      trap('나머지 절반은 … 에서 반영했다 는 조용하다', reflectBatchProblems('r.md', '나머지 절반은 390 에서 반영했다', 396).length === 0);
+      trap('보류한 결정 셋은 … 에서 정리했다 도 조용하다', reflectBatchProblems('r.md', '보류한 결정 셋은 **395** 에서 정리했다', 396).length === 0);
+      trap('미처리 분은 … 에서 처리했다 도 조용하다', reflectBatchProblems('r.md', '미처리 분은 **390** 에서 처리했다', 396).length === 0);
       trap('나머지 N가지는 … 에서 닫는다 를 잡는다', reflectBatchProblems('r.md', '나머지 10가지는 **383** 에서 닫는다', 383).length === 1);
       trap('보류·미처리·못 닫은 도 본다', reflectBatchProblems('r.md', '보류한 3건은 **382** 에서 처리한다', 383).length === 1 && reflectBatchProblems('r.md', '미처리 2건은 **381** 에서 고친다', 383).length === 1);
       // 396(리뷰 M-2): `남은 …` 몫은 **미래 묶음**을 가리켜야 한다
+      // 397(리뷰 M-5·L-8): 번호 없는 몫·한 등급만 적은 몫도 더한다
+      trap('번호 없는 남은 몫도 더한다', reviewSumProblems('s.md', '**381~383 분**(HIGH 2·MED 5·LOW 7)은 386(HIGH 2·MED 3·LOW 6)·387(MED 2·LOW 1)에서 반영했고 **남은 MED 0·LOW 0 은 다음 묶음에서 닫는다**').length === 0);
+      trap('HIGH 만 적은 몫도 읽는다', reviewSumProblems('s.md', '**400~402 분**(HIGH 3·MED 0·LOW 0)은 403(HIGH 2·MED 0·LOW 0)에서 반영했고 **남은 HIGH 1 은 다음 묶음에서 닫는다**').length === 0);
       trap('남은 몫이 끝난 묶음을 가리키면 잡는다', reviewSumProblems('s.md', '**381~383 분**(HIGH 2·MED 5·LOW 7)은 386(HIGH 2·MED 3·LOW 6)·387(MED 2·LOW 1)에서 반영했고 **남은 MED 0·LOW 0 은 300 에서 닫는다**', read(ROADMAP)).some(p => /이미 끝난 묶음/.test(p)));
       trap('아직 닫지 않은 몫도 더한다', reviewSumProblems('s.md', '**384~387 분**(HIGH 3·MED 6·LOW 8)은 389(HIGH 3·MED 3·LOW 2)에서 반영했고 **남은 MED 3·LOW 6 은 390 에서 닫는다**').length === 0);
       trap('남은 몫까지 더해도 모자라면 잡는다', reviewSumProblems('s.md', '**384~387 분**(HIGH 3·MED 6·LOW 8)은 389(HIGH 3·MED 3·LOW 2)에서 반영했고 **남은 MED 1·LOW 6 은 390 에서 닫는다**').some(p => /MED/.test(p)));
@@ -2000,12 +2007,15 @@ function reviewSumProblems(rel, text, roadmapForSum = '') {
     // 396(388~392 리뷰 M-2): `남은 …` 더하기는 **공짜 크레딧**이었다 — 틀린 부분 수에 그 한 조각을
     //      붙이면 통과했다. 그 몫을 적으려면 **아직 오지 않은 묶음**을 가리켜야 한다(끝난 묶음에
     //      "남은 몫" 을 적는 것은 그 자체가 거짓이고, ㉔ 가 한 묶음 늦게야 잡는다).
-    const rest = /남은 (?:HIGH (\d+)[·,]\s*)?(?:MED (\d+)[·,]\s*)?(?:LOW (\d+))[^\n]{0,24}?(\d{3,4})\s*(?:에서|부터|에)/.exec(window);
-    if (rest) {
-      const restBatch = Number(rest[4]);
+    // 397(리뷰 M-5·L-8): 번호는 **있을 때만** 보고, 세 등급 중 **하나만** 적어도 몫으로 읽는다.
+    //      396 은 번호를 필수로 만들어 "남은 … 다음 묶음에서" 를 몫에서 빼 버렸고, 그 결과
+    //      원인과 무관한 "합이 모자라다" 신고가 났다(리뷰가 S4 로 재현). LOW 필수도 푼다.
+    const rest = /남은 (?:HIGH (\d+)\s*[·,]?\s*)?(?:MED (\d+)\s*[·,]?\s*)?(?:LOW (\d+)\s*)?(?:[^\n]{0,24}?(\d{3,4})\s*(?:에서|부터|에))?/.exec(window);
+    if (rest && (rest[1] || rest[2] || rest[3])) {
+      const restBatch = rest[4] ? Number(rest[4]) : null;
       // 396: 로드맵 글을 받지 못한 호출(덫)에서는 미래 여부를 알 수 없다 — 그 가지만 건너뛴다.
       const sumNos = roadmapForSum ? [...allBatchNos(roadmapForSum)] : [];
-      if (sumNos.length > 0 && restBatch <= Math.max(...sumNos)) {
+      if (restBatch !== null && sumNos.length > 0 && restBatch <= Math.max(...sumNos)) {
         out.push(`${rel}: ${m[1]}~${m[2]} 리뷰의 "남은 …" 이 **이미 끝난 묶음 ${restBatch}** 를 가리킨다 — 그 몫을 그 묶음에서 닫았으면 부분으로 적고, 아직이면 앞으로 올 번호를 적으세요(396)`);
       }
       sum.HIGH += Number(rest[1] || 0);
@@ -2038,10 +2048,29 @@ function shellCode(text) {
  * 정확히 그 모양이었다 — 조건 없이 그 줄만 넣으면 훅이 아무것도 하지 않는다).
  * 조건 안의 빠져나감(`… && exit 0`)은 정상이다(건너뛸 푸시가 있다).
  *
+ * **한계**(397, 393~396 리뷰 L-3): `{ exit 0; }` 그룹·`true && exit 0`·`false || exit 0`·
+ * `exit $((0))`·`trap bye EXIT`(bye 가 종료) 는 보지 못한다 — 목록은 끝이 없다(378 의 교훈).
+ * 이 검사가 막는 것은 **실수와 가장 흔한 끄기**이고, 작정한 우회는 머지 관문이 본다.
+ *
  * **한계**(395, 388~392 리뷰 H-2 ⓓ): 가드를 **부르면서 인수로 무력화**하는 변이
  * (`node "$script" --help`)는 이 검사가 보지 못한다 — 이름이 그대로 있기 때문이다. 인수의 뜻을
  * 알아야 하는 판정이라 사람이 본다(㉒·게이트 쪽에 적어 둔 것과 같은 경계선, 352).
  */
+/** 그 줄이 **어떤 함수 몸 안**인가 (397, 393~396 리뷰 M-1) */
+function insideAnyFunc(lines, at) {
+  for (let i = 0; i < lines.length; i += 1) {
+    if (!/^\s*(?:function\s+)?[A-Za-z_][\w-]*\s*(?:\(\))?\s*\{/.test(lines[i])) continue;
+    if (!/\(\)|^\s*function\b/.test(lines[i])) continue;
+    let depth = 0;
+    for (let j = i; j < lines.length; j += 1) {
+      depth += (lines[j].match(/\{/g) || []).length;
+      depth -= (lines[j].match(/\}/g) || []).length;
+      if (j > i && at > i && at <= j && depth > 0) return true;
+      if (depth <= 0) break;
+    }
+  }
+  return false;
+}
 function hookProblems(rel, text, guards) {
   const out = [];
   const code = shellCode(text);
@@ -2052,21 +2081,30 @@ function hookProblems(rel, text, guards) {
   // 395(388~392 리뷰 H-2): 389 는 `/^exit 0\s*$/` **줄 전체 일치**만 봤다. 그래서 `exit 0 # 급해서 잠깐`,
   //      `exit 0;`, 들여쓴 `  exit 0`(함수 몸) 이 전부 통과했다 — 386 이 YAML 쪽에서 닫은
   //      "끄면서 이유를 적는" 모양의 **셸 쌍둥이**다. 주석을 떼고 `exit 0` 을 낱말로 본다.
-  const EARLY_OFF = /^\s*(?:exit\s+0\s*;?|exec\s+true|exec\s+\/bin\/true|return\s+0)\s*$/;
+  // 397(리뷰 M-1): `exec /usr/bin/true` 처럼 **경로가 다른** 것도 같은 뜻이다 — 낱말 목록이 아니라
+  //      "exec + true/: 로 끝남" 으로 본다. `true && exit 0` 류는 머리말의 한계에 적는다(L-3).
+  const EARLY_OFF = /^\s*(?:exit\s+0\s*;?|exec\s+\S*(?:true|:)\s*|return\s+0)\s*$/;
   // 395: 줄 **끝** 주석을 떼고 본다 — `shellCode` 는 줄이 `#` 로 시작할 때만 비우므로
   //      `exit 0  # 급해서 잠깐` 이 그대로 남아 낱말 검사가 막혔다(덫이 그 자리에서 실패해 알았다).
   const bare = l => l.replace(/\s+#.*$/, '');
   // 395: **블록 깊이**를 센다 — `if … then / exit 0 / fi` 안의 빠져나감은 정상이다(건너뛸 푸시가
   //      있다). 넓히기만 했을 때 389 의 덫("도는 훅은 조용하다")이 실패해 알았다.
+  // 397(393~396 리뷰 H-1): 전에는 **줄 머리만** 봤다 — `if [ -n "$X" ]; then :; fi` 한 줄이면
+  //      `opens` 만 참이어서 깊이가 1 에서 **영원히 내려오지 않고**, 그 뒤의 맨 왼쪽 `exit 0` 이
+  //      전부 "조건 안" 으로 분류돼 **조용히 통과**했다(실물 훅에 두 줄만 넣으면 검사가 죽었다).
+  //      이제 **한 줄 안에서 열고 닫은 수의 차**로 센다. 그리고 파일이 끝났는데 깊이가 0 으로
+  //      돌아오지 않으면 **그 사실을 신고**한다 — 깊이를 잃은 검사는 조용히 꺼진 검사다.
   const depths = [];
   let depth = 0;
   for (const line of lines) {
-    const opens = /^\s*(?:if|while|until|for|case)\b/.test(line);
-    const closes = /^\s*(?:fi|done|esac)\b/.test(line);
-    if (closes) depth = Math.max(0, depth - 1);
+    const bareLine = bare(line);
+    const opens = (bareLine.match(/(?:^|[;&|]\s*|\s)(?:if|while|until|for|case)\b/g) || []).length;
+    const closes = (bareLine.match(/(?:^|[;&|]\s*|\s)(?:fi|done|esac)\b/g) || []).length;
+    depth = Math.max(0, depth - closes);
     depths.push(depth);
-    if (opens) depth += 1;
+    depth += opens;
   }
+  if (depth !== 0) out.push(`${rel}: 셸 블록이 ${depth}겹 열린 채 끝났다 — 이 검사가 "조건 안/밖" 을 가릴 수 없다(깊이를 잃으면 조용히 꺼진다, 397)`);
   const firstGuard = lines.findIndex(l => guards.some(g => l.includes(g)));
   if (firstGuard > 0) {
     const early = lines.slice(0, firstGuard).findIndex((l, i) => depths[i] === 0 && EARLY_OFF.test(bare(l)));
@@ -2076,9 +2114,12 @@ function hookProblems(rel, text, guards) {
   if (/^\s*trap\b[^\n]*\bexit\s+0/m.test(code)) out.push(`${rel}: \`trap … exit 0\` 이 있다 — 가드가 실패해도 종료 코드를 0 으로 덮어쓴다(395)`);
   // 395: 가드 호출이 **함수 몸 안**에만 있으면 그 함수를 부르지 않는 한 돌지 않는다(리뷰가 심은 변이).
   //      이 훅의 실행 줄은 모두 맨 왼쪽 열이거나 for/if 블록 안이므로, **중괄호 함수 정의 안**만 본다.
-  const funcSpans = [];
+  // 397(리뷰 M-1): 함수 모양은 **둘**이다 — `name() {` 과 `function name {`(괄호 없는 bash 문법).
+  //      그리고 "부르는 곳" 은 **불리는 함수 안**이어야 한다 — 리뷰가 `never() { run_guards; }` 로
+  //      간접 호출만 두는 변이를 보였다(그 함수를 아무도 부르지 않으면 가드도 돌지 않는다).
   for (let i = 0; i < lines.length; i += 1) {
-    if (!/^\s*[A-Za-z_][\w-]*\s*\(\)\s*\{/.test(lines[i])) continue;
+    if (!/^\s*(?:function\s+)?[A-Za-z_][\w-]*\s*(?:\(\))?\s*\{/.test(lines[i])) continue;
+    if (!/\(\)|^\s*function\b/.test(lines[i])) continue; // `{` 그룹만 있는 줄은 함수가 아니다
     let depth = 0;
     let j = i;
     for (; j < lines.length; j += 1) {
@@ -2086,9 +2127,10 @@ function hookProblems(rel, text, guards) {
       depth -= (lines[j].match(/\}/g) || []).length;
       if (depth <= 0) break;
     }
-    funcSpans.push([i, j]);
-    const name = lines[i].trim().split(/\s*\(/)[0];
-    const calledOutside = lines.some((l, k) => (k < i || k > j) && new RegExp(`(^|[;&|\\s])${name}\\b`).test(l));
+    const name = lines[i].trim().replace(/^function\s+/, '').split(/\s*[({]/)[0];
+    const calledAt = lines.map((l, k) => ({ l, k })).filter(({ l, k }) => (k < i || k > j) && new RegExp(`(^|[;&|\\s])${name}\\b`).test(l));
+    // 397: 부르는 자리가 **다른 함수 몸 안**이면 그 함수가 불려야 한다 — 한 단계만 본다(실용적 한계).
+    const calledOutside = calledAt.some(({ k }) => depths[k] !== undefined && !insideAnyFunc(lines, k));
     const guardInside = lines.slice(i, j + 1).some(l => guards.some(g => l.includes(g)));
     if (guardInside && !calledOutside) out.push(`${rel}: 가드 호출이 함수 \`${name}\` 안에만 있고 **그 함수를 부르는 곳이 없다** — 훅이 가드를 돌리지 않는다(395)`);
   }
@@ -2145,14 +2187,22 @@ function reflectBatchProblems(rel, text, newest, seen = new Set()) {
   //      그러지 않으면 "남은 1개는 … 322~325 에서 흉내 서버 빌드로" 같은 평범한 글이 걸린다
   //      (기준선에서 재며 내가 만든 거짓 경보다). `미반영` 칸(`미반영 — **387**`)은 그 자체가
   //      상태 표시라 말이 더 필요 없다. 범위(`322~325`)는 묶음 하나를 가리키는 것이 아니다.
-  const CLOSE = /닫|반영|처리|고치|메우|예정|할 것|남겼/;
+  // 397(393~396 리뷰 M-4): CLOSE 가 `반영했다` 의 `반영` 을 삼켜 **완료된 과거 서술**("나머지
+  //      절반은 390 에서 반영했다")이 열린 항목으로 신고됐다(거짓 경보 3종 실측). 과거 시제가
+  //      붙은 자리는 주장이 아니다 — 그 일은 이미 끝났다고 적은 글이다.
+  // 397: 어미가 붙은 꼴도 닫는 뜻이다(`고친다`·`메울`) — 덫이 그 자리에서 알려 줬다.
+  const CLOSE = /닫|반영|처리|고치|고친|고칠|메우|메울|예정|할 것|남겼/;
+  const DONE_TENSE = /했|됐|완료|끝났|마쳤/;
   for (const line of text.split('\n')) {
     const nums = [];
     for (const re of [BOLD, PLAIN]) {
       for (const m of line.matchAll(re)) {
         const tail = line.slice(m.index + m[0].length, m.index + m[0].length + 16);
-        const strong = /미반영|TODO|다음 묶음|보류|미처리|못 닫은|못 고친/.test(m[0]);
+        // 397(리뷰 M-4): `보류·미처리·못 닫은·못 고친` 은 **strong 에서 뺀다** — 그 말들도 닫는
+        //      뜻을 요구해야 과거 서술과 갈린다. `미반영`·`TODO`·`다음 묶음` 은 그 자체가 상태다.
+        const strong = /미반영|TODO|다음 묶음/.test(m[0]);
         if (!strong && !CLOSE.test(tail)) continue;
+        if (DONE_TENSE.test(tail)) continue; // 이미 끝났다고 적은 글은 주장이 아니다
         // 389: 인용은 **시작과 끝 양쪽**을 본다 — 리뷰 기록은 "아직·예정·… 을 모아 보고 `**386·387** 에서`"
         //      처럼 **트리거는 밖, 수는 백틱 안**에 두고 인용한다(내가 그 글을 쓰자마자 거짓 경보가 났다).
         if (insideQuote(line, m.index) || insideQuote(line, m.index + m[0].length - 1)) continue;
@@ -3032,11 +3082,13 @@ function serverTestClaims(text, rel) {
       const lineStart = text.lastIndexOf('\n', m.index) + 1;
       const lineEnd = text.indexOf('\n', m.index) < 0 ? text.length : text.indexOf('\n', m.index);
       const hostLine = text.slice(lineStart, lineEnd);
-      const before = text.slice(Math.max(0, m.index - 90), m.index);
       if (!/Playwright|playwright|E2E|e2e|스펙|조각|shard|테스트/.test(hostLine)) { skipped389.push(`${m[0].trim()}(주제 밖)`); continue; }
-      // 396(리뷰 L-6): 과거 실행 판정도 **그 줄 전체**를 본다 — 앞 90자만 보면 그 수를 시각이
-      //      박힌 줄의 **뒤쪽**으로 옮기는 순간 조용히 대조 밖이 된다(주제어와 같은 기준으로 맞춘다).
-      if (/\d{2}-\d{2} \d{2}:\d{2}/.test(hostLine)) { skipped389.push(`${m[0].trim()}(시각 박힌 과거 실행)`); continue; }
+      // 397(393~396 리뷰 M-6): 396 은 이 판정을 줄 전체로 바꿨는데 그것은 **좁힌 것이 아니라**
+      //      **넓힌 것**이었다 — 시각이 줄 앞에 있고 수가 멀리 있으면 전에는 대조됐는데 면제됐다
+      //      (재검증 줄은 모두 `- YYYY-MM-DD HH:MM` 으로 시작하고 아주 길다). 주장 **앞 40자**
+      //      에 시각이 붙어 있을 때만 그때의 실행 기록으로 본다. 건너뛴 수는 세어 찍는다.
+      const near40 = text.slice(Math.max(0, m.index - 40), m.index);
+      if (/\d{2}-\d{2} \d{2}:\d{2}/.test(near40)) { skipped389.push(`${m[0].trim()}(시각 박힌 과거 실행)`); continue; }
       pairs387.push({ rel, raw: m[0], sum: Number(m[1]) + Number(m[2] ?? m[3]) });
     }
   }
@@ -3103,7 +3155,9 @@ function serverTestClaims(text, rel) {
     // 396(리뷰 L-4): `Boolean(process.env.CI)` 는 `CI=false`·`CI=0` 에서도 참이다 — 끄려고 적은
     //      값 때문에 검사가 꺼지면 안 된다(건너뜀 줄은 찍히지만 뜻이 거꾸로다).
     const ciEnv = String(process.env.CI || '').trim().toLowerCase();
-    const onCi = ciEnv !== '' && ciEnv !== 'false' && ciEnv !== '0';
+    // 397(리뷰 L-7): `CI=false` 를 러너에서 주면 391 의 실사고가 되돌아온다(새 클론은 hooksPath 가
+    //      비어 있다). 러너 표시는 `GITHUB_ACTIONS` 로도 본다 — 둘 중 하나면 러너다.
+    const onCi = (ciEnv !== '' && ciEnv !== 'false' && ciEnv !== '0') || Boolean(process.env.GITHUB_ACTIONS);
     const hasGit = fs.existsSync(path.join(ROOT, '.git'));
     if (onCi || !hasGit) {
       console.log(`[check-docs-claims] ㉓ 건너뜀 — ${onCi ? 'CI 러너' : 'git 없는 사본'}에서는 훅 배선을 보지 않습니다(개발자 PC 전용 확인)`);
