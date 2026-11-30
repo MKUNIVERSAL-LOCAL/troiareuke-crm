@@ -95,7 +95,11 @@ check('버전 헤더가 모바일 모드(android/ios)도 보고', authApi.includ
 // 그냥 잘라 "…메모는 내용 대신" 처럼 문장 중간에서 끊겼고, 폰에서 읽는 글에 "이 PC" 가 들어갔다.
 // prepare-mobile-update.mjs 와 같은 규칙을 여기서 다시 쓰지 않고 그 파일의 함수·블록을 그대로 평가한다.
 const summaryOf = (() => {
-  const src = read('scripts/prepare-mobile-update.mjs');
+  // 403: 이 가드가 **윈도우 작업 트리에서 영구히 실패**하고 있었다 — 저장소 안은 LF 인데 체크아웃이
+  //      CRLF 로 풀어 놓으므로 `\n}\n` 이 `\r\n}\r\n` 에 맞지 않았다. main 으로 체크아웃한 뒤
+  //      릴리스의 `checks` 단계가 이것 때문에 멈췄다(실측). 리눅스 CI 는 LF 라 **녹색이어서 가려졌다**.
+  //      줄끝을 먼저 LF 로 맞춰서 읽는다 — 내용 비교에 줄끝은 뜻이 없다.
+  const src = read('scripts/prepare-mobile-update.mjs').replace(/\r\n/g, '\n');
   const fn = src.match(/function cutAtSentence[\s\S]*?\n}\n/);
   const block = src.match(/const notes = \(\(\) => \{[\s\S]*?\n\}\)\(\);/);
   if (!fn || !block) return null;

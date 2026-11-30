@@ -34,7 +34,12 @@ const skip = (valueOf('--skip') || '').split(',').map(s => s.trim()).filter(Bool
 
 const run = (cmd, cmdArgs, opts = {}) => execFileSync(cmd, cmdArgs, { cwd: root, stdio: 'inherit', ...opts });
 const capture = (cmd, cmdArgs) => execFileSync(cmd, cmdArgs, { cwd: root, encoding: 'utf8' }).trim();
-const npm = script => run(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['run', script]);
+// 403: **릴리스가 첫 검사 단계에서 멈췄다** — Node 20.12+/22+ 는 보안 고침(CVE-2024-27980)으로
+//      `.cmd` 를 **셸 없이** 띄우지 못하게 바뀌었고, Node 24.14 에서 `spawnSync npm.cmd EINVAL` 이 났다
+//      (실측: `--only=checks` 가 0초에 실패). 313 의 리허설은 **명령 전체를 셸에 넘겨** 이 문제를 비켜
+//      가고 있었다 — 같은 방식으로 맞춘다. 인자를 배열로 쪼개 `shell: true` 로 넘기면 Node 가 DEP0190
+//      을 경고하므로 **한 문자열**로 넘긴다(리허설에 적힌 것과 같은 이유).
+const npm = script => run(`npm run ${script}`, undefined, { shell: true });
 const node = (script, scriptArgs = []) => run('node', [path.join('scripts', script), ...scriptArgs]);
 
 /** 서버 코드가 지난 태그 이후 바뀌었는가 — 바뀌지 않으면 재배포가 필요 없다 */
