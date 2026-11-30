@@ -146,4 +146,8 @@ test('취소·노쇼에 사유를 남기면 예약 상세와 이달 집계에 �
   //      (전수에서 1826일 중 1553일). 라벨부터 사유까지 **한 덩이로** 단정해 그 달 줄만 받게 한다.
   const straddleLabel = `${straddling.getMonth() + 1}월`;
   await expect(summary).toContainText(`${straddleLabel} 취소 1건 · 노쇼 0건 — 고객 일정 변경 1건`);
+  // 424(417~419 리뷰 M-5): 달이 둘이면 **달마다 줄을 나눈다** — 전에는 ` / ` 로 한 줄에 이어 붙여
+  //      흔한 경우 275자가 됐다. 그 달의 글이 **자기 줄의 맨 앞**에서 시작하는지로 못 박는다.
+  const straddleSpan = summary.locator(`span`).filter({ hasText: straddleLabel }).first();
+  await expect(straddleSpan).toHaveText(new RegExp(`^${straddleLabel} 취소`));
 });

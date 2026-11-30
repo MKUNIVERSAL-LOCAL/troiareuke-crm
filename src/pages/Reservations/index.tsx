@@ -346,7 +346,7 @@ export default function Reservations() {
   // 보고 있는 달의 취소·노쇼 사유 한 줄 (244, GAP R-10 후속) — 사유를 적지 않은 건수까지 함께 말한다.
   // PC 는 주간·일간 머리글의 달, 모바일은 '이번달' 탭이 보고 있는 달 기준.
   const cancelLines = useMemo(() => {
-    const line = (month: string) => {
+    const line = (month: string, withTrend = true) => {
       const facts = monthCancelFacts(month);
       // "이달" 대신 보고 있는 달을 적는다 — 주간 보기가 달을 넘나들면 어느 달인지 알 수 없었다 (246 리뷰 L-10)
       const label = `${Number(month.slice(5, 7))}월`;
@@ -354,6 +354,10 @@ export default function Reservations() {
       const head = describeReasonSummary(summary, label);
       if (!head) return null;
       // 숫자 하나로는 많은 건지 알 수 없다 — 지난달과 비교해 꼬리말로 붙인다(지난달 자료가 없으면 비교하지 않는다) (253)
+      // 424(417~419 리뷰 M-5): 달이 둘 보일 때 **두 줄에 각각** 붙이면 "지난달" 이 서로 다른 달을
+      //      가리킨다(아래 줄의 지난달은 **위 줄에 보이는 그 달**이고, 위 줄의 지난달은 화면에 없다).
+      //      그래서 **고른 날짜의 달에만** 붙인다.
+      if (!withTrend) return head;
       const prevFacts = monthCancelFacts(previousMonth(month));
       const trend = describeReasonTrend(compareReasonMonths(summary, summarizeReasons(prevFacts.totals, prevFacts.records)));
       return trend ? `${head} · ${trend}` : head;
@@ -363,11 +367,17 @@ export default function Reservations() {
     //      주었다) 12-01 에 머지 관문이 이 자리에서 결정론적으로 빨갰다. 고른 날짜의 달로 바꾸는 것만
     //      으로는 **반대쪽 달이 숨는다**(그 주로 넘어가면 앵커가 지난달에 있다) — 그래서 주간 보기는
     //      보이는 7일에 걸친 **달 전부**를 말한다(없는 달은 줄을 만들지 않는다, 장식 UI 금지).
-    const pcMonths = viewMode === 'week'
+    //      424(417~419 리뷰 M-5): 두 달을 ` / ` 로 **한 줄에 이어 붙여** 흔한 경우 275자가 됐고(가장
+    //      가는 글자가 가장 높은 단계를 맡았다), **지난달 줄이 먼저** 왔다 — 12-01~06 에 오너가 예약
+    //      화면에서 먼저 읽는 수가 지난달 집계였다. **고른 날짜의 달을 먼저** 놓고 **달마다 줄을
+    //      나눈다**(한 덩이 안의 `·` 와 위계가 뒤집히지 않게).
+    const anchorMonth = format(currentDate, 'yyyy-MM');
+    const weekMonths = viewMode === 'week'
       ? [...new Set(Array.from({ length: 7 }, (_, i) => format(addDays(startOfWeek(currentDate, { weekStartsOn: 1 }), i), 'yyyy-MM')))]
-      : [format(currentDate, 'yyyy-MM')];
+      : [anchorMonth];
+    const pcMonths = [anchorMonth, ...weekMonths.filter(m => m !== anchorMonth)].filter(m => weekMonths.includes(m));
     return {
-      pc: pcMonths.map(line).filter(Boolean).join(' / ') || null,
+      pc: pcMonths.map((m, i) => line(m, i === 0)).filter((t): t is string => Boolean(t)),
       mobile: line(format(mobileMonthDate, 'yyyy-MM')),
     };
   }, [currentDate, viewMode, mobileMonthOffset, reservations]);
@@ -713,9 +723,9 @@ export default function Reservations() {
         </div>
 
         {/* 이달 취소·노쇼 사유 — 취소가 없으면 줄 자체가 없다 (244, GAP R-10 후속) */}
-        {cancelLines.pc && viewMode !== 'list' && (
-          <p className="mb-4 px-3 py-2 bg-gray-50 border border-gray-100 rounded-xl text-xs text-gray-600" data-testid="cancel-reason-summary">
-            {cancelLines.pc}
+        {cancelLines.pc.length > 0 && viewMode !== 'list' && (
+          <p className="mb-4 px-3 py-2 bg-gray-50 border border-gray-100 rounded-xl text-xs text-gray-600 space-y-0.5" data-testid="cancel-reason-summary">
+            {cancelLines.pc.map(text => <span key={text} className="block">{text}</span>)}
           </p>
         )}
 
