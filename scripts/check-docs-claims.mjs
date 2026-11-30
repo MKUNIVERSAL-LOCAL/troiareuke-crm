@@ -1057,6 +1057,13 @@ function selftest() {
         trap('문단에 없는 묶음을 잡는다', assetSourceProblems('p.md', doc.replace('**424**', '**(없음)**'), three).some(p => /424\*\* 이 그 문단에 적혀 있지 않다/.test(p)));
         trap('꼴을 읽지 못하면 신고한다', assetSourceProblems('p.md', '자산은 그대로입니다', three).some(p => /꼴을 읽지 못했다/.test(p)));
         trap('git 을 못 돌리면 찍기만 한다', assetSourceProblems('p.md', doc, () => null).length === 0);
+        // 441(427~430 리뷰 L-8·L-9): 문단 좁히기와 경로 목록
+        trap('문단 밖의 번호는 적힌 것으로 보지 않는다', assetSourceProblems('p.md', doc.replace('**424**', '**(없음)**') + String.fromCharCode(10) + String.fromCharCode(10) + '다른 문단에 424 가 있다', three).some(p => /424 이 그 문단에|424[*]{2} 이 그 문단에/.test(p)));
+        trap('같은 문단 안이면 조용하다', assetSourceProblems('p.md', doc, three).length === 0);
+        trap('경로 셋이 다 있으면 조용하다', assetPathProblems(['src', 'electron', 'server']).length === 0);
+        trap('electron 이 빠지면 잡는다', assetPathProblems(['src', 'server']).some(p => /electron/.test(p)));
+        trap('server 가 빠지면 잡는다', assetPathProblems(['src', 'electron']).some(p => /server/.test(p)));
+        trap('src 하나로 줄이면 잡는다', assetPathProblems(['src']).length === 1);
         // 431: 머지 관문이 두 번 빨갰던 자리 — `--since` 에 시간대가 없으면 기계마다 다른 창을 본다
         trap('--since 에 +09:00 을 박는다', assetSinceIso('2026-11-30', '15', '25', '44') === '2026-11-30T15:25:44+09:00');
         // 437(리뷰 M-3): 날짜를 **문서에서** 받는다 — 상수로 굳히면 다시 빌드한 날 창이 틀어진다
@@ -2329,6 +2336,19 @@ function openItemProblems(rel, text, roadmap) {
  * 되고, 그때 창이 11-30 에 묶여 수가 완전히 틀어진다(리뷰가 변이로 재니 신고 198건). 그래서 문서가
  * **`YYYY-MM-DD HH:MM:SS` 로 적게** 하고, 날짜 없는 옛 꼴은 **신고**한다(조용히 추측하지 않는다).
  */
+/**
+ * ㉙ 이 보는 **앱 소스 경로** (441, 427~430 리뷰 L-9)
+ *
+ * 왜: 목록이 호출부에 글자로 박혀 있어 `src` 하나로 줄여도 selftest·본검사가 **둘 다 조용**했다
+ * (리뷰가 변이로 실측). 지점 앱은 `electron`(업데이트·창)과 `server`(NAS API)도 함께 쓰므로 그 둘이
+ * 빠지면 "자산 뒤에 고친 것이 없다" 는 거짓이 조용히 통과한다. 상수로 꺼내 **셋이 다 있는지** 본다.
+ */
+const ASSET_PATHS = ['src', 'electron', 'server'];
+function assetPathProblems(paths) {
+  const missing = ['src', 'electron', 'server'].filter(p => !paths.includes(p));
+  if (missing.length === 0) return [];
+  return [`㉙ 이 보는 경로에서 ${missing.join('·')} 가 빠졌다 — 지점 앱은 그 폴더도 함께 쓴다(441)`];
+}
 function assetSinceIso(date, hh, mm, ss) {
   return `${date}T${hh}:${mm}:${ss}+09:00`;
 }
@@ -2362,12 +2382,19 @@ function assetSourceProblems(rel, text, gitLog) {
     if (b) nos.add(Number(b[1]));
   }
   out.print = `㉙ 자산 빌드 뒤 앱 소스 커밋 ${rows.length}개(적힘 ${said}개) · 묶음 ${[...nos].sort((a, b) => a - b).join("·") || "(읽지 못함)"}`;
+  // 441(427~430 리뷰 L-8): "**그 문단에** 적혀 있지 않다" 고 말하면서 **문서 전체**를 보고 있었다 —
+  //      404·417 처럼 다른 자리에도 나오는 번호는 그 문단에 없어도 통과했다. 문단으로 좁힌다
+  //      (그 문장이 있는 문단 = 빈 줄 사이의 토막. 3-2 의 열거는 한 문단 안에 있다).
+  const paraFrom = text.lastIndexOf("\n\n", m.index);
+  const paraTo = text.indexOf("\n\n", m.index);
+  const para = text.slice(paraFrom < 0 ? 0 : paraFrom + 2, paraTo < 0 ? text.length : paraTo);
+  out.print += ` · 문단 ${para.length}자`;
   if (rows.length !== said) {
     out.push(`${rel}: 자산 빌드 뒤 앱 소스를 고친 커밋이 **${rows.length}개**인데 **${said}개**라고 적혀 있다 — 오너가 게시 여부를 고르는 수다(429)`);
   }
   for (const n of nos) {
-    if (!new RegExp(`\\b${n}\\b`).test(text)) {
-      out.push(`${rel}: 자산 빌드 뒤 앱 소스를 고친 묶음 **${n}** 이 그 문단에 적혀 있지 않다(429)`);
+    if (!new RegExp(`\\b${n}\\b`).test(para)) {
+      out.push(`${rel}: 자산 빌드 뒤 앱 소스를 고친 묶음 **${n}** 이 그 문단에 적혀 있지 않다(429, 문단으로 좁힘 441)`);
     }
   }
   return out;
@@ -3465,7 +3492,7 @@ function serverTestClaims(text, rel) {
     const since = when ? assetSinceIso(when[1], when[2], when[3], when[4]) : null;
     const logAt = tz => {
       if (!since) return null;
-      const r = spawnSync('git', ['log', `--since=${since}`, '--format=%H%x09%s', '--', 'src', 'electron', 'server'],
+      const r = spawnSync('git', ['log', `--since=${since}`, '--format=%H%x09%s', '--', ...ASSET_PATHS],
         { cwd: ROOT, encoding: 'utf8', env: { ...process.env, TZ: tz } });
       if (r.status !== 0) return null;
       return r.stdout.split('\n').filter(Boolean).map(l => { const [hash, ...rest] = l.split('\t'); return { hash, subject: rest.join('\t') }; });
@@ -3473,6 +3500,7 @@ function serverTestClaims(text, rel) {
     // 431: 같은 값을 **두 시간대에서** 돌려 창이 기계에 따라 흔들리지 않음을 확인한다(CI 거짓 신고의 원인).
     const kst = logAt('Asia/Seoul');
     const utc = logAt('UTC');
+    for (const p of assetPathProblems(ASSET_PATHS)) problems.push(p);
     if (since) for (const p of assetSinceProblems(since)) problems.push(p);
     // 437(리뷰 M-3): **배선도 값으로** — 호출부가 문서의 날짜를 쓰지 않으면(상수로 굳히면) 창이
     //      조용히 다른 날을 본다. 변이 M3 에서 실제로 조용했던 자리다.
