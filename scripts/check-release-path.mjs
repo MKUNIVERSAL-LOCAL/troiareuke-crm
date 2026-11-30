@@ -13,8 +13,11 @@
  *   ① 단계 목록이 실제로 나온다 — `--dry-run` 이 exit 0 이고 단계 수를 찍는다(아무것도 바꾸지 않는다)
  *   ② 단계가 부르는 **npm 스크립트가 package.json 에 실재**한다(유령 단계 금지)
  *   ③ 단계가 부르는 **scripts/*.mjs 가 실재**한다
- *   ④ **npm 을 띄우는 방식이 이 Node 에서 실제로 된다** — 러너가 쓰는 것과 같은 모양으로
- *      값싼 명령(`npm --version`)을 한 번 띄워 본다. ①의 재발을 그 자리에서 잡는다.
+ *   ④ **이 Node 에서 셸 경유 npm 이 된다** — 값싼 명령(`npm --version`)을 한 번 띄워 본다.
+ *      **이것은 하드코딩한 스모크다**(러너의 모양을 읽지 않는다 — 406~408 리뷰 H-1 이 그 한계를 찾았다).
+ *   ⑥ **러너가 npm 을 셸을 거쳐 띄운다** — 러너의 npm 헬퍼 줄을 **읽어서** `shell: true` 를 요구한다.
+ *      ④ 만 있던 407 에서는 `.cmd` 글자를 쓰지 않는 회귀(`run('npm', ['run', script])`)가 전부
+ *      빠져나갔다 — 그 모양은 윈도우에서 ENOENT 로 **릴리스를 403 과 똑같이 0초에 죽인다**.
  *   ⑤ 러너가 `.cmd` 를 **직접** 띄우지 않는다(`npm.cmd`·`npx.cmd` 리터럴 금지 — ①의 원인 모양)
  *
  * 하지 않는 것: 실제 릴리스 단계 실행(빌드·게시·NAS)·네트워크. `--dry-run` 과 존재 확인뿐이다.
@@ -31,24 +34,84 @@ const RUNNER = 'scripts/release-run.mjs';
 
 const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
-/** 러너가 부르는 대상을 뽑는다 — npm 스크립트 이름과 scripts/*.mjs 파일 이름 */
-export function targetsOf(src) {
-  const npmNames = [...src.matchAll(/npm\('([^']+)'\)/g)].map(m => m[1]);
-  const nodeFiles = [...src.matchAll(/node\('([^']+)'/g)].map(m => m[1]);
-  return { npmNames, nodeFiles };
+/**
+ * 주석을 지운다 — 410(406~408 리뷰 L-1): 407 은 **줄 머리만** 봐서 별표 없는 블록 주석 줄과
+ * 템플릿 리터럴 데이터에서 거짓 경보를 냈다(리뷰가 둘 다 재현). 블록 주석을 짝지어 지운다.
+ */
+function stripComments(src) {
+  // 410 에서 한 번 틀렸다: `/\/\/.*$/` 는 **CRLF 에서 안 맞는다** — `.` 가 `\r` 을 넘지 못하고 `$` 는
+  //      `\r` 앞에서 끝이 아니다. 그래서 `//` 주석이 그대로 남아 실물 러너의 403 주석("`.cmd` 를 …")에
+  //      거짓 경보가 났다. **403 ②(CRLF 로 가드가 영구 실패)와 같은 부류를 내가 또 만든 것**이다.
+  //      줄끝을 먼저 떼고, `$` 없이 줄 끝까지 지운다.
+  return src
+    .replace(/\r\n/g, '\n')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .split('\n').map(l => l.replace(/\/\/.*/, '')).join('\n');
 }
 
-/** `.cmd` 를 직접 띄우는 모양이 남아 있는가 (⑤) — 주석은 빼고 코드만 본다 */
-export function cmdLiterals(src) {
-  const code = src.split('\n').filter(l => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
-  return [...code.matchAll(/['"`]([a-z]+\.cmd)['"`]/g)].map(m => m[1]);
+/**
+ * 러너가 부르는 대상을 뽑는다 — npm 스크립트 이름과 scripts/*.mjs 파일 이름.
+ * 410(리뷰 M-1): 407 은 **홑따옴표만** 읽어서 `npm("x")`·`` npm(`x`) ``·`npm(변수)` 로 쓴 단계가
+ * 조용히 검사 밖이었다(리뷰가 네 모양을 재현). 세 인용부호를 다 읽고, **호출 수와 뽑은 수를 대조**해
+ * 변수 인자처럼 읽을 수 없는 자리도 드러낸다.
+ */
+function targetsOf(src) {
+  const code = stripComments(src);
+  const pick = (fn, re) => [...code.matchAll(re)].map(m => m[1]);
+  const npmNames = pick('npm', /npm\(\s*['"`]([^'"`]+)['"`]\s*\)/g);
+  const nodeFiles = pick('node', /node\(\s*['"`]([^'"`]+)['"`]/g);
+  // 호출 자리 수 — 인용부호가 없는(변수) 인자도 세진다
+  const npmCalls = (code.match(/\bnpm\(/g) || []).length;
+  const nodeCalls = (code.match(/\bnode\(/g) || []).length;
+  return { npmNames, nodeFiles, npmCalls, nodeCalls };
 }
 
-export function pathProblems({ src, scriptExists, fileExists, steps, spawnWorks }) {
+/**
+ * `.cmd` 를 직접 띄우는 모양이 남아 있는가 (⑤)
+ * 410(리뷰 L-2): 407 의 정규식은 인용부호가 **바로 붙은** 소문자 덩어리만 봐서 `'./npm.cmd'`·
+ * `path.join(dir, 'npm.cmd')` 처럼 **경로가 붙은 자연스러운 꼴**을 놓쳤다. `.cmd` 로 끝나는 문자열을
+ * 기준으로 잡는다(대소문자 무시). 일부러 쪼개 숨기는 꼴(`'npm' + '.cmd'`)은 한계로 적는다.
+ */
+function cmdLiterals(src) {
+  const code = stripComments(src);
+  return [...code.matchAll(/['"`]([^'"`\n]*\.cmd)['"`]/gi)].map(m => m[1]);
+}
+
+/**
+ * 러너가 npm 을 **셸을 거쳐** 띄우는가 (⑥, 410, 406~408 리뷰 H-1)
+ *
+ * 407 의 ④ 는 `npm --version` 을 **하드코딩**해 띄워 보고 "러너와 같은 모양으로 띄울 수 있다" 고
+ * 적었다. 그래서 `.cmd` 글자를 쓰지 않는 회귀(`run('npm', ['run', script])`)는 전부 빠져나갔다 —
+ * 그 모양은 이 PC 에서 `ENOENT` 로 **릴리스를 403 과 똑같이 0초에 죽인다**(리뷰가 실측). 이제
+ * 러너의 npm 헬퍼 줄을 **읽어서** 셸 경유인지 글자로 요구한다.
+ */
+function npmHelperShape(src) {
+  const code = stripComments(src);
+  const m = /const\s+npm\s*=\s*[^\n]*\n?/.exec(code);
+  if (!m) return { found: false, shell: false, line: '' };
+  const line = m[0].trim();
+  return { found: true, shell: /shell\s*:\s*true/.test(line), line };
+}
+
+function pathProblems({ src, scriptExists, fileExists, steps, spawnWorks }) {
   const out = [];
-  const { npmNames, nodeFiles } = targetsOf(src);
+  const { npmNames, nodeFiles, npmCalls, nodeCalls } = targetsOf(src);
   if (npmNames.length === 0 && nodeFiles.length === 0) {
     out.push(`${RUNNER}: 단계가 부르는 대상을 한 개도 읽지 못했다 — 이 검사가 아무것도 보지 않는다(407)`);
+  }
+  // 410(리뷰 M-1): 호출 수와 뽑은 수가 다르면 **읽지 못한 단계**가 있다는 뜻이다
+  if (npmCalls !== npmNames.length) {
+    out.push(`${RUNNER}: \`npm(\` 호출이 ${npmCalls}곳인데 이름을 읽은 것은 ${npmNames.length}개다 — 읽지 못한 단계가 검사 밖에 있다(변수 인자를 썼는가?, 410)`);
+  }
+  if (nodeCalls !== nodeFiles.length) {
+    out.push(`${RUNNER}: \`node(\` 호출이 ${nodeCalls}곳인데 파일을 읽은 것은 ${nodeFiles.length}개다 — 읽지 못한 단계가 검사 밖에 있다(410)`);
+  }
+  // ⑥ 410(리뷰 H-1): 셸 경유를 **러너에서 읽어** 요구한다 — 하드코딩한 스모크만으로는 회귀를 놓친다
+  const shape = npmHelperShape(src);
+  if (!shape.found) {
+    out.push(`${RUNNER}: npm 헬퍼(\`const npm = …\`)를 찾지 못했다 — ⑥ 이 띄우는 방식을 확인할 수 없다(410)`);
+  } else if (!shape.shell) {
+    out.push(`${RUNNER}: npm 을 **셸 없이** 띄운다(\`${shape.line.slice(0, 70)}\`) — 윈도우에서 \`npm\` 은 ENOENT, \`npm.cmd\` 는 EINVAL 로 죽어 **릴리스가 첫 단계 0초에 끝난다**(403 실사고와 같은 결과). 명령 전체를 셸에 넘기세요(410)`);
   }
   for (const n of npmNames) {
     if (!scriptExists(n)) out.push(`${RUNNER}: 단계가 \`npm run ${n}\` 을 부르는데 package.json 에 그 스크립트가 없다 — 릴리스 날에야 드러난다(407)`);
@@ -103,6 +166,19 @@ function selftest() {
   bite('단계 0개도 잡는다', { steps: 0 }, /단계 0개를 냈다/);
   bite('npm 을 띄울 수 없으면 잡는다', { spawnWorks: false }, /npm 을 띄울 수 없다/);
   bite('대상을 한 개도 못 읽으면 잡는다', { src: '// 아무 호출도 없다' }, /한 개도 읽지 못했다/);
+  // 410(406~408 리뷰 H-1): **셸 없이 띄우는 회귀**가 407 을 전부 빠져나갔다 — 리뷰가 실측으로
+  //      그 모양이 이 PC 에서 ENOENT 로 죽는 것을 보였다. 이제 러너 줄을 읽어 요구한다.
+  bite('셸 없이 npm 을 띄우면 잡는다', { src: base.src.replace(/const npm = script => run\([^\n]*\n/, "const npm = script => run('npm', ['run', script]);\n") }, /셸 없이\*\* 띄운다/);
+  bite('npm.cmd 를 배열 인자로 띄워도 잡는다', { src: base.src.replace(/const npm = script => run\([^\n]*\n/, "const npm = script => run('npm.cmd', ['run', script]);\n") }, /셸 없이\*\* 띄운다|직접 띄우는 자리가 있다/);
+  bite('npm 헬퍼가 사라지면 잡는다', { src: base.src.replace(/const npm = script => run\([^\n]*\n/, '') }, /npm 헬퍼\(.*\)를 찾지 못했다/);
+  // 410(리뷰 M-1): 쌍따옴표·백틱·변수 인자로 쓴 단계가 조용히 검사 밖이었다
+  bite('쌍따옴표로 쓴 유령 단계를 잡는다', { src: base.src.replace("npm('verify:nas')", 'npm("verify:nope")') }, /npm run verify:nope` 을 부르는데/);
+  bite('백틱으로 쓴 유령 단계를 잡는다', { src: base.src.replace("npm('verify:nas')", 'npm(`verify:nope`)') }, /npm run verify:nope` 을 부르는데/);
+  bite('변수 인자는 호출 수로 드러난다', { src: base.src.replace("npm('verify:nas')", 'npm(GHOST)') }, /호출이 \d+곳인데 이름을 읽은 것은/);
+  bite('node 쌍따옴표 유령 파일도 잡는다', { src: base.src.replace("node('publish-nas-channel.mjs')", 'node("publish-nope.mjs")') }, /publish-nope\.mjs` 를 부르는데/);
+  // 410(리뷰 L-1·L-2): 블록 주석·템플릿 데이터의 거짓 경보와 경로가 붙은 `.cmd`
+  ok('별표 없는 블록 주석 줄은 잡지 않는다', cmdLiterals("/*\n전에는 'npm.cmd' 를 띄웠다\n*/\nconst x = 1;").length === 0);
+  bite('경로가 붙은 .cmd 도 잡는다', { src: base.src + "\nconst p = './npm.cmd';\n" }, /직접 띄우는 자리가 있다/);
   ok('주석 안의 npm.cmd 는 잡지 않는다', cmdLiterals("// 전에는 'npm.cmd' 를 띄웠다\nconst x = 1;").length === 0);
   ok('지금 릴리스 경로는 통과', with_({}).length === 0 || (console.error(with_({}).join('\n')), false));
 
