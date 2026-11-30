@@ -93,7 +93,7 @@ function npmHelperShape(src) {
   return { found: true, shell: /shell\s*:\s*true/.test(line), line };
 }
 
-function pathProblems({ src, scriptExists, fileExists, steps, spawnWorks }) {
+function pathProblems({ src, scriptExists, fileExists, steps, spawnWorks, ranDryRun = true }) {
   const out = [];
   const { npmNames, nodeFiles, npmCalls, nodeCalls } = targetsOf(src);
   if (npmNames.length === 0 && nodeFiles.length === 0) {
@@ -122,7 +122,11 @@ function pathProblems({ src, scriptExists, fileExists, steps, spawnWorks }) {
   for (const c of cmdLiterals(src)) {
     out.push(`${RUNNER}: \`${c}\` 를 직접 띄우는 자리가 있다 — Node 20.12+ 는 셸 없이 \`.cmd\` 를 띄우지 못한다(2026-11-30 실사고: 릴리스가 0초에 죽었다). 명령 전체를 셸에 넘기세요(403)`);
   }
-  if (steps === null) out.push(`${RUNNER} --dry-run 이 단계 목록을 내지 못했다 — 릴리스 러너가 아예 돌지 않는 상태다(407)`);
+  // 413(406~408 리뷰 L-4): 407 은 **돌지 않는 것**과 **문구가 바뀐 것**을 같은 말로 신고해,
+  //      exit 0 인데 출력 문구만 바뀐 경우에도 "아예 돌지 않는 상태" 라고 적어 고치는 사람을
+  //      엉뚱한 곳으로 보냈다. 두 경우를 나눠 적는다.
+  if (steps === null && ranDryRun === false) out.push(`${RUNNER} --dry-run 이 **실패했다** — 릴리스 러너가 아예 돌지 않는 상태다(407)`);
+  else if (steps === null) out.push(`${RUNNER} --dry-run 은 **성공했지만** 단계 수를 읽지 못했다 — 출력 문구가 바뀌었는가?(가드의 \`단계 N개\` 읽기를 맞추세요, 413)`);
   else if (steps < 1) out.push(`${RUNNER} --dry-run 이 단계 0개를 냈다 — 0개 완료를 성공처럼 보이지 않게 하려면 이 자리에서 멈춘다(407)`);
   if (spawnWorks === false) {
     out.push(`이 Node(${process.version})에서 **러너가 쓰는 방식으로 npm 을 띄울 수 없다** — 릴리스가 첫 단계에서 죽는다. 2026-11-30 실사고와 같은 모양이다(407)`);
@@ -134,11 +138,12 @@ function liveInputs() {
   const pkg = JSON.parse(read('package.json'));
   // ① 단계 목록 — `--dry-run` 은 아무것도 바꾸지 않는다(러너 머리말에 그렇게 적혀 있고 실측으로 확인했다)
   let steps = null;
+  let ranDryRun = true;
   try {
     const out = execFileSync('node', [path.join('scripts', 'release-run.mjs'), '--dry-run'], { cwd: ROOT, encoding: 'utf8' });
     const m = /단계 (\d+)개/.exec(out);
     steps = m ? Number(m[1]) : null;
-  } catch { steps = null; }
+  } catch { steps = null; ranDryRun = false; }
   // ④ 러너와 **같은 모양**으로 값싼 명령을 띄워 본다(네트워크·빌드 없음)
   let spawnWorks = true;
   try { execFileSync('npm --version', undefined, { cwd: ROOT, encoding: 'utf8', shell: true }); }
@@ -149,6 +154,7 @@ function liveInputs() {
     fileExists: rel => fs.existsSync(path.join(ROOT, rel)),
     steps,
     spawnWorks,
+    ranDryRun,
   };
 }
 
@@ -162,7 +168,8 @@ function selftest() {
   bite('없는 npm 스크립트를 부르면 잡는다', { scriptExists: n => n !== 'verify:nas' }, /npm run verify:nas` 을 부르는데/);
   bite('없는 파일을 부르면 잡는다', { fileExists: rel => !rel.endsWith('publish-nas-channel.mjs') }, /publish-nas-channel\.mjs` 를 부르는데/);
   bite('.cmd 를 직접 띄우면 잡는다', { src: base.src.replace('const npm = script => run(', "const npm = script => run('npm.cmd', ['run', script]); const unused = (") }, /직접 띄우는 자리가 있다/);
-  bite('단계 목록을 못 내면 잡는다', { steps: null }, /단계 목록을 내지 못했다/);
+  bite('러너가 실패하면 그렇게 말한다', { steps: null, ranDryRun: false }, /--dry-run 이 \*\*실패했다\*\*/);
+  bite('문구만 바뀌면 그렇게 말한다', { steps: null, ranDryRun: true }, /성공했지만\*\* 단계 수를 읽지 못했다/);
   bite('단계 0개도 잡는다', { steps: 0 }, /단계 0개를 냈다/);
   bite('npm 을 띄울 수 없으면 잡는다', { spawnWorks: false }, /npm 을 띄울 수 없다/);
   bite('대상을 한 개도 못 읽으면 잡는다', { src: '// 아무 호출도 없다' }, /한 개도 읽지 못했다/);

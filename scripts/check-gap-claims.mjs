@@ -334,7 +334,12 @@ function checkGap({ gap, roadmap, pkg, hasServerTests, specExists, scriptExists,
     //      `(?=\S)` 로 **제목 글자 바로 앞**임을 요구해 공백 0개 길을 막는다.
     //      두 번째로 틀렸다: `#{2,3}` 이 **2개로 되물려** `### 8.1` 의 세 번째 `#` 을 제목 글자로 보아
     //      8절의 하위 제목에서 잘렸다(덫이 그 자리에서 잡았다). `(?!#)` 로 해시 줄 전체를 요구한다.
-    const sec8 = gap.slice(at8).split(/^#{2,3}(?!#) *(?=\S)(?!8[.\s])/m)[0];
+    //      413(406~408 리뷰 L-3): `#{2,3}` 은 **4단 이상 제목**(`#### 9.`)을 끊지 못하고 ` *` 는 **탭**을
+    //      먹지 못했다 — 둘 다 유령 항목이 8절 안으로 들어온다(리뷰가 실측). 그리고 `8[.\s]` 는
+    //      `### 8-1.`(8절의 하위 제목)을 **8절 밖으로 끊어** 버렸다. 6단까지 보고, 탭을 먹고, `8-1` 도
+    //      8절 안으로 남긴다. **한계**: setext 제목(`9. 공수` + 밑줄 `---`)은 끊지 못한다 — 이 문서는
+    //      `#` 제목만 쓰고, 목록은 끝이 없다(378 의 교훈).
+    const sec8 = gap.slice(at8).split(/^#{2,6}(?!#)[ \t]*(?=\S)(?!8[-.\s])/m)[0];
     for (const line of sec8.split(/\r?\n/)) {
       if (/OWNER-APPROVAL|승인 필요/.test(line)) continue;
       for (const m of line.matchAll(/\b([A-Z]-\d+)\b/g)) {
@@ -488,7 +493,7 @@ function selftest() {
   // 406(403~405 리뷰 M-4·L-1·L-2): 405 의 덫 둘 중 하나는 기존 덫과 **같은 경로**였고(중복),
   //      다른 하나에는 **무동작 replace** 가 끼어 있었다. 제목 모양을 네 가지로 바꿔 심어
   //      "8절 뒤의 절은 ⑦ 밖" 을 모양마다 확인한다 — `### 9.` 에서 거짓 경보가 돌아오던 자리다.
-  for (const head of ['## 9.', '### 9.', '##9.', '## 10.']) {
+  for (const head of ['## 9.', '### 9.', '##9.', '## 10.', '#### 9.', '##\t9.']) {
     const extra = `\n\n${head} 공수\n\n| 막는 것 | 줄 |\n|---|---|\n| **B-2 서버 승인** | A-4 |\n`;
     ok(`8절 뒤의 절은 ⑦ 밖이다 — ${head}`, !with_({ gap: base.gap + extra }).some(p => /요약\(8절\)/.test(p)));
   }
@@ -499,6 +504,9 @@ function selftest() {
     const sub = String.fromCharCode(10,10) + "### 8.1 더 보기" + String.fromCharCode(10,10) + "- Z-98 무언가" + String.fromCharCode(10);
     const withSub = i9 >= 0 ? base.gap.slice(0, i9) + sub + base.gap.slice(i9) : base.gap + sub;
     bite('8절 하위 제목의 유령 항목은 잡는다', { gap: withSub }, /요약\(8절\)이 Z-98/);
+    const sub2 = String.fromCharCode(10,10) + '### 8-1. 더 보기' + String.fromCharCode(10,10) + '- Z-97 무언가' + String.fromCharCode(10);
+    const withSub2 = i9 >= 0 ? base.gap.slice(0, i9) + sub2 + base.gap.slice(i9) : base.gap + sub2;
+    bite('8-1 꼴 하위 제목도 8절 안이다', { gap: withSub2 }, /요약\(8절\)이 Z-97/);
   }
   // 410(406~408 리뷰 M-2): 8절 제목 이름만 바꾸면 ⑦ 가 통째로 꺼지던 조용한 구멍
   bite('8절 제목이 사라지면 신고한다', { gap: base.gap.replace('## 8. ', '## 8장 ') }, /우선순위 요약 절.*찾지 못했다/);
