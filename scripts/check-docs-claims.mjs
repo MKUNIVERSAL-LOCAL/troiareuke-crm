@@ -1031,6 +1031,10 @@ function selftest() {
         trap('건너뛴 자리를 센다', reviewItemListProblems('s.md', '- [x] 300 — 200~202 리뷰를 전부 반영했다', counts).skipped === 1);
         // 428 에서 한 번 틀렸다: 한 줄에 여러 범위가 있으면 **다른 범위의 열거**가 끌려왔다
         trap('열거는 바로 앞 범위와만 짝짓는다', reviewItemListProblems('s.md', '- [x] 425 — 393~396 리뷰를 보고 417~419 리뷰를 전부 반영했다(항목: H-1~H-5 · M-1~M-9 · L-1~L-12)', counts).length === 0);
+        // 428(e): `항목:` 이라는 **낱말만** 적은 산문은 열거가 아니다(내 428 줄이 그렇게 걸렸다)
+        trap('낱말만 적은 항목: 은 열거가 아니다', reviewItemListProblems('s.md', '- [x] 428 — 417~419 리뷰 H-3 를 전부 반영했다. `항목:` 열거는 앞 범위와 짝짓는다', counts).some(p => /항목 열거가 없다/.test(p)));
+        trap('이름이 뒤따르면 열거로 읽는다', reviewItemListProblems('s.md', '- [x] 428 — 417~419 리뷰를 전부 반영했다(항목: H-1~H-5 · M-1~M-9 · L-1~L-12)', counts).length === 0);
+        trap('앞의 낱말을 건너뛰고 뒤의 열거를 찾는다', reviewItemListProblems('s.md', '- [x] 428 — `항목:` 꼴로 적는다. 417~419 리뷰를 전부 반영했다(항목: H-1~H-5 · M-1~M-9 · L-1~L-12)', counts).length === 0);
       }
       trap('같은 이름을 두 번 적어도 한 개로 센다', reviewItemListProblems('s.md', '400~402 리뷰(HIGH 1·MED 0·LOW 0)를 **전부 반영**했다(항목: H-1·H-1)').length === 0);
       // 396(리뷰 M-1): 같은 뜻의 다른 낱말도 본다
@@ -2116,7 +2120,16 @@ function reviewItemListProblems(rel, text, counts = new Map(), floorNo = 421) {
     if (!/전부 반영/.test(plain)) continue;
     const decls = [...line.matchAll(DECL)];
     if (decls.length === 0) continue;
-    const at = line.indexOf('항목:');
+    // 428(e): 첫 실행에서 **내 428 줄**이 걸렸다 — 그 줄은 `항목:` 이라는 **낱말을 설명**할 뿐
+    //      열거하지 않는다. 뒤에 **항목 이름이 하나라도** 따라올 때만 열거로 본다(421(b) 가 인용을
+    //      주장에서 뺀 것과 같은 뜻 — 낱말이 있다고 주장인 것은 아니다).
+    const at = (() => {
+      for (const m of line.matchAll(/항목:/g)) {
+        const tail = /^[^)]*/.exec(line.slice(m.index))[0];
+        if (/[HML]-\d/.test(tail)) return m.index;
+      }
+      return -1;
+    })();
     // 묶음 줄이면 그 번호를 읽는다 — **새 관례는 앞으로만** 요구한다(과거 줄은 고치지 않는다).
     const no = Number((/^- \[x\] (\d+)[ —]/.exec(line) || [])[1] ?? 0);
     if (at < 0) {
