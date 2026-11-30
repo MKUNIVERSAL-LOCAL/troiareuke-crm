@@ -24,6 +24,8 @@
  *      대기열 머리에 "네 개" 라고 적었는데 실제는 **22개**였다(`[A-D]-` 접두만 세고 R·P·M·Q 행을
  *      빼먹었다. 넷은 그 부분집합이다). 같은 파일의 지난 절은 "23개" 라고 적고 있어 자기 모순이기도
  *      했다. 오너가 월요일에 결정하려고 여는 **첫 문단의 수**이므로 기계가 센다.
+ *   ⑩ **9절 공수 산수**(412, 406~408 리뷰 L-6) — 9-2 표의 산정 수 합 ↔ 9-2 선언, 9-1+9-2 ↔ 전체 합,
+ *      9-3 표의 행 합 ↔ 전체 합. 405 가 두 번 어긋나고 406 이 손으로 맞춘 수다(오너가 일정을 읽는다).
  *   ⑧ **✅ 행의 완료 기준은 확인 가능한 것을 가리킨다**(343, 344 에서 '—' 면제 제거) — 스펙 파일 이름·
  *      `lib-units`·npm 명령 중 하나가 있어야 한다. "스펙"·"E2E" 라고만 적힌 칸이나 **비운 칸**은 ✅ 가
  *      맞는지 되짚을 길이 없다(처음 돌렸을 때 15행, 비운 칸 3행은 344 에서 드러났다).
@@ -130,6 +132,57 @@ function pastMark(text, at) {
   return /당시[\s)\]—–\-:,·*]*$|당시\s*\([^)]*\)[\s—–\-:,·*]*$|당시 기준[\s—–\-:,·*]*$/.test(before);
 }
 
+/**
+ * ⑩ **9절 공수 산수** — 손으로 맞춘 네 수가 서로 맞는지 (412, 406~408 리뷰 L-6)
+ *
+ * 왜: 405 가 이 수를 처음 적을 때 **두 번 어긋났고**(9-1 합계가 열거와 불일치, Q-5 제외 환산이
+ *     자기 규칙으로 재현되지 않음), 406 이 **손으로** 맞췄다. 이 저장소는 리뷰에서 나온 결함마다
+ *     덫을 박아 왔는데 이 자리만 예외여서, 다음 묶음이 표의 작업량 칸 하나만 고쳐도 조용히 다시
+ *     어긋난다. 오너가 일정을 읽는 수이므로 기계가 다시 센다.
+ *
+ * 세는 법: 9-2 표의 산정 수를 더해 9-2 선언과, 9-3 표의 "N단위" 를 더해 전체 선언과, 그리고
+ * 9-1 + 9-2 가 전체와 같은지 본다. `8+` 처럼 `+` 가 붙은 수는 **그 수 그대로** 센다(Q-5).
+ */
+function effortSumProblems(gap) {
+  const out = [];
+  const at9 = gap.indexOf("## 9.");
+  if (at9 < 0) return out; // 9절이 없으면 이 검사는 해당 없음(있다가 사라지면 ⑪ 이 말한다)
+  const sec = gap.slice(at9);
+  const num = s2 => { const m = /\*\*(\d+)\+?\*\*/.exec(s2); return m ? Number(m[1]) : null; };
+  const decl = re => { const m = re.exec(sec); return m ? Number(m[1]) : null; };
+  const d91 = decl(/9-1\.[^\n]*합 \*\*(\d+)단위\*\*/);
+  const d92 = decl(/9-2\.[^\n]*합 \*\*(\d+)단위\*\*/);
+  const dTotal = decl(/합 \*\*(\d+)단위 \+ 되돌림/);
+  // 9-2 표: `| A-2 | 이름 | **2** | 근거 |`
+  let sum92 = 0, rows92 = 0;
+  for (const line of sec.split(/\r?\n/)) {
+    const m = /^\|\s*([A-Z]-\d+)\s*\|[^|]*\|([^|]*)\|/.exec(line);
+    if (!m) continue;
+    const v = num(m[2]);
+    if (v === null) continue;
+    sum92 += v; rows92 += 1;
+  }
+  // 9-3 표: 마지막 칸이 `**24단위**`
+  let sum93 = 0, rows93 = 0;
+  for (const line of sec.split(/\r?\n/)) {
+    if (!/^\|/.test(line) || /^\|\s*[A-Z]-\d+/.test(line)) continue;
+    const m = /\*\*(\d+)단위\*\*/.exec(line);
+    if (!m) continue;
+    sum93 += Number(m[1]); rows93 += 1;
+  }
+  if (d91 === null || d92 === null || dTotal === null) {
+    out.push(`${GAP}: 9절의 공수 선언(9-1 합·9-2 합·전체 합)을 한 개 이상 읽지 못했다 — ⑩ 이 아무것도 대조하지 않는다(412)`);
+    return out;
+  }
+  if (rows92 === 0 || rows93 === 0) {
+    out.push(`${GAP}: 9절의 표(9-2 ${rows92}행 · 9-3 ${rows93}행)를 읽지 못했다 — ⑩ 이 아무것도 더하지 않는다(412)`);
+    return out;
+  }
+  if (sum92 !== d92) out.push(`${GAP}: 9-2 가 "산정 합 **${d92}단위**" 라고 적었는데 그 표의 수를 더하면 **${sum92}** 이다(${rows92}행) — 손으로 적지 말고 더한 값을 적으세요(412)`);
+  if (d91 + d92 !== dTotal) out.push(`${GAP}: 전체 합이 "**${dTotal}단위**" 인데 9-1(${d91}) + 9-2(${d92}) = **${d91 + d92}** 다 — 세 수가 서로 맞지 않는다(412)`);
+  if (sum93 !== dTotal) out.push(`${GAP}: 9-3 표의 행을 더하면 **${sum93}단위**(${rows93}행)인데 전체 합은 **${dTotal}단위** 다 — 어느 줄이 어느 행에도 없는지 보세요(405 에서 세 줄이 빠져 있었다, 412)`);
+  return out;
+}
 function checkGap({ gap, roadmap, pkg, hasServerTests, specExists, scriptExists, fileExists, claimDocs = [], log = () => {} }) {
   const problems = [];
   const tables = tablesOf(gap);
@@ -290,6 +343,16 @@ function checkGap({ gap, roadmap, pkg, hasServerTests, specExists, scriptExists,
     }
   }
 
+  // ⑩ 9절 공수 산수 (412)
+  {
+    const found = effortSumProblems(gap);
+    const at9 = gap.indexOf('## 9.');
+    if (at9 >= 0) {
+      const m = /합 \*\*(\d+)단위 \+ 되돌림/.exec(gap.slice(at9));
+      log(`⑩ 9절 공수 산수 — 전체 ${m ? m[1] : '?'}단위 · 어긋남 ${found.length}건`);
+    }
+    for (const p of found) problems.push(p);
+  }
   if (!pkg) problems.push('package.json 을 읽지 못했다');
   return problems;
 }
@@ -439,6 +502,13 @@ function selftest() {
   }
   // 410(406~408 리뷰 M-2): 8절 제목 이름만 바꾸면 ⑦ 가 통째로 꺼지던 조용한 구멍
   bite('8절 제목이 사라지면 신고한다', { gap: base.gap.replace('## 8. ', '## 8장 ') }, /우선순위 요약 절.*찾지 못했다/);
+  // 412(406~408 리뷰 L-6): 손으로 맞춘 공수 산수에 덫이 없었다
+  ok('지금 9절 산수는 맞는다', effortSumProblems(base.gap).length === 0 || (console.error(effortSumProblems(base.gap).join('\n')), false));
+  bite('9-2 합이 표와 다르면 잡는다', { gap: base.gap.replace('산정 합 **30단위**', '산정 합 **31단위**') }, /9-2 가 "산정 합/);
+  bite('세 수가 서로 안 맞으면 잡는다', { gap: base.gap.replace('합 **22단위**', '합 **23단위**') }, /세 수가 서로 맞지 않는다/);
+  bite('9-3 표의 합이 전체와 다르면 잡는다', { gap: base.gap.replace('| **24단위** |', '| **25단위** |') }, /9-3 표의 행을 더하면/);
+  bite('9-2 표의 한 줄을 고치면 잡는다', { gap: base.gap.replace('| Q-2 | 서버 권한·PII 마스킹·감사로그 | **3** |', '| Q-2 | 서버 권한·PII 마스킹·감사로그 | **5** |') }, /9-2 가 "산정 합/);
+  bite('선언을 지우면 아무것도 대조하지 않는다고 말한다', { gap: base.gap.replace('합 **22단위**', '합 스물두 단위') }, /한 개 이상 읽지 못했다/);
   // 311(리뷰 L-1·L-2): 펜스 안 예시 표와 단위가 붙은 숫자는 잡지 않는다
   ok('코드 펜스 면제', !with_({ gap: base.gap + '\n\n```markdown\n| # | 항목 | 상태 |\n|---|---|---|\n| X-1 | 예시 | 대기 |\n```\n' }).some(p => /상태 칸이|칸이 밀리면/.test(p)));
   ok('단위 붙은 숫자 면제', !with_({ gap: sub(base.gap, '✅ 221·264·279·302·305', '✅ 221·264·279·302·305 (표는 500행까지)') }).some(p => /묶음 500/.test(p)));
