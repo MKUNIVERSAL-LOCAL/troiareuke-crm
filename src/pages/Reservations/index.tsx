@@ -358,8 +358,16 @@ export default function Reservations() {
       const trend = describeReasonTrend(compareReasonMonths(summary, summarizeReasons(prevFacts.totals, prevFacts.records)));
       return trend ? `${head} · ${trend}` : head;
     };
+    // 417(414~416 리뷰 H-2): 주간 보기는 **그 주 월요일의 달 하나만** 셌다. 1일이 월요일이 아닌 달의
+    //      1~6일 동안 이번 달 취소·노쇼가 **한 줄도 보이지 않았고**(지난달 수를 지난달 라벨로 보여
+    //      주었다) 12-01 에 머지 관문이 이 자리에서 결정론적으로 빨갰다. 고른 날짜의 달로 바꾸는 것만
+    //      으로는 **반대쪽 달이 숨는다**(그 주로 넘어가면 앵커가 지난달에 있다) — 그래서 주간 보기는
+    //      보이는 7일에 걸친 **달 전부**를 말한다(없는 달은 줄을 만들지 않는다, 장식 UI 금지).
+    const pcMonths = viewMode === 'week'
+      ? [...new Set(Array.from({ length: 7 }, (_, i) => format(addDays(startOfWeek(currentDate, { weekStartsOn: 1 }), i), 'yyyy-MM')))]
+      : [format(currentDate, 'yyyy-MM')];
     return {
-      pc: line(format(viewMode === 'week' ? startOfWeek(currentDate, { weekStartsOn: 1 }) : currentDate, 'yyyy-MM')),
+      pc: pcMonths.map(line).filter(Boolean).join(' / ') || null,
       mobile: line(format(mobileMonthDate, 'yyyy-MM')),
     };
   }, [currentDate, viewMode, mobileMonthOffset, reservations]);

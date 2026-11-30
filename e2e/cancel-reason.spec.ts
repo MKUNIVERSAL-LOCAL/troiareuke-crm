@@ -100,4 +100,45 @@ test('취소·노쇼에 사유를 남기면 예약 상세와 이달 집계에 �
 
   await expect(summary).toContainText('취소 1건 · 노쇼 1건');
   await expect(summary).not.toContainText('고객 일정 변경');
+
+  // ── 달을 넘나드는 주에서도 **보고 있는 달**을 센다 (417, 414~416 리뷰 H-2) ──
+  // 246 은 주간 보기만 **그 주 월요일의 달**로 셌다. 1일이 월요일이 아닌 달이면 그 달 1~6일 동안
+  // 이번 달 취소·노쇼가 한 줄도 보이지 않았고(지난달 수를 지난달 라벨로 보여 주었다), 2026-12-01 에
+  // 머지 관문이 이 자리에서 **결정론적으로** 빨갰다. 오늘이 며칠이든 같은 조건을 만들어 확인한다 —
+  // **1일이 월요일이 아닌 다음 달**을 골라(그러면 그 주 월요일은 지난달이다) 그 주로 넘어간다.
+  const straddling = (() => {
+    const now = new Date();
+    for (let i = 1; i <= 4; i += 1) {
+      const first = new Date(now.getFullYear(), now.getMonth() + i, 1);
+      if (first.getDay() !== 1) return first; // 1(월)이 아니면 그 주 월요일은 지난달이다
+    }
+    throw new Error('1일이 월요일이 아닌 달을 넉 달 안에서 찾지 못했다');
+  })();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const straddlingYmd = `${straddling.getFullYear()}-${pad(straddling.getMonth() + 1)}-${pad(straddling.getDate())}`;
+  const mondayOf = (d: Date) => {
+    const m = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    m.setDate(m.getDate() - ((m.getDay() + 6) % 7)); // 월요일 시작
+    return m;
+  };
+  const weeksAhead = Math.round((mondayOf(straddling).getTime() - mondayOf(new Date()).getTime()) / (7 * 24 * 60 * 60 * 1000));
+  expect(weeksAhead).toBeGreaterThan(0);
+
+  await addReservation(page, acc, '10:00', { date: straddlingYmd });
+  await dismissToasts(page);
+  for (let i = 0; i < weeksAhead; i += 1) await page.keyboard.press('ArrowRight'); // 주간 보기는 한 번에 한 주
+  detail = await openReservationDetail(page, '10:00');
+  await detail.getByRole('button', { name: '취소처리' }).click();
+  const straddleConfirm = page.getByRole('dialog', { name: '예약 취소 처리' });
+  await expect(straddleConfirm).toBeVisible();
+  await straddleConfirm.getByTestId('confirm-choices').getByRole('radio', { name: '고객 일정 변경' }).click();
+  await straddleConfirm.getByRole('button', { name: '취소 처리' }).click();
+  await expect(straddleConfirm).toHaveCount(0);
+  await dismissToasts(page);
+
+  // 그 주의 월요일은 **지난달**이다 — 월요일의 달로 셌다면 이 달 라벨도, 이 건도 보이지 않는다
+  const straddleLabel = `${straddling.getMonth() + 1}월`;
+  await expect(summary).toContainText(straddleLabel);
+  await expect(summary).toContainText('취소 1건');
+  await expect(summary).toContainText('고객 일정 변경 1건');
 });
