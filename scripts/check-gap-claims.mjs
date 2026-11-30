@@ -793,6 +793,15 @@ function selftest() {
       ok('허용 오차 안이면 조용하다', !with_({ batchMinutes: { ...m, median: mid + 8 } }).some(p => /구현 묶음 중앙/.test(p)));
     }
     bite('9할 값이 틀리면 운다', { batchMinutes: { ...m, p90: 120 } }, /9할 \*\*\d+분\*\*" 이라고 적었는데/);
+    // 433(420~425 리뷰 L-3): 위 덫은 차이가 멀어서 **9할 쪽 경계가 한쪽도 박혀 있지 않았다** —
+    //      비교를 `>=` 로 바꿔도 selftest 가 녹색이었다(리뷰가 변이로 실측). 중앙 쪽과 같은 모양으로
+    //      **경계 둘**을 박는다. 9할은 영업일 **상한**을 정하는 수다.
+    {
+      const decP = /9할 \*\*(\d+)분\*\*/.exec(base.gap);
+      const p90said = Number(decP[1]);
+      bite('9할도 허용 오차보다 1분 넘으면 운다', { batchMinutes: { ...m, p90: p90said + 9 } }, /9할 \*\*\d+분\*\*" 이라고 적었는데/);
+      ok('9할도 허용 오차 안이면 조용하다', !with_({ batchMinutes: { ...m, p90: p90said + 8 } }).some(p => /9할 \*\*\d+분\*\*" 이라고 적었는데/.test(p)));
+    }
     bite('9-4 절이 사라지면 운다', { gap: base.gap.replace('### 9-4.', '### 9-9.'), batchMinutes: m }, /단위 실측 절/);
     bite('9-4 에서 수를 읽지 못하면 운다', { gap: base.gap.replace(/구현 묶음 중앙 \*\*\d+분\*\*/, '구현 묶음은 짧다'), batchMinutes: m }, /읽지 못했다 — ⑪ 이 아무것도 대조하지 않는다/);
     // 419(398 규칙): 잰 시각이 없으면 운다 — 날짜를 지우고 확인한다
@@ -801,6 +810,18 @@ function selftest() {
     bite('잰 시각이 너무 낡으면 운다', { gap: base.gap.replace(/\d{4}-\d{2}-\d{2}([^\n]{0,60}기준)/g, '2020-01-01$1'), batchMinutes: m }, /일 전\*\*이다/);
     bite('잰 시각이 앞날이면 운다', { gap: base.gap.replace(/\d{4}-\d{2}-\d{2}([^\n]{0,60}기준)/g, '2099-01-01$1'), batchMinutes: m }, /앞날\*\*이다/);
     ok('잰 시각이 있으면 조용하다', !with_({ batchMinutes: m }).some(p => /언제 잰 수인지/.test(p)));
+    // 433(420~425 리뷰 L-3): 위 두 덫은 2020·2099 라 **경계가 멀었다** — `days < -1` 을 `< -400` 으로,
+    //      `days > 90` 을 `> 400` 으로 바꿔도 똑같이 울어 **경계가 한쪽도 박혀 있지 않았다**.
+    //      오늘을 기준으로 **바로 밖과 바로 안**을 각각 심는다(하루치 여유는 시간대 차이를 위한 것이라
+    //      내일 날짜는 통과시킨다 — 그 뜻도 덫으로 못 박는다).
+    {
+      const dayStr = d => { const x = new Date(); x.setDate(x.getDate() + d); const p2 = n => String(n).padStart(2, '0'); return `${x.getFullYear()}-${p2(x.getMonth() + 1)}-${p2(x.getDate())}`; };
+      const asOf = day => base.gap.replace(/\d{4}-\d{2}-\d{2}([^\n]{0,60}기준)/g, `${dayStr(day)}$1`);
+      bite('이틀 뒤로 적으면 앞날로 운다', { gap: asOf(2), batchMinutes: m }, /앞날\*\*이다/);
+      ok('내일로 적으면 조용하다(시간대 여유)', !with_({ gap: asOf(1), batchMinutes: m }).some(p => /앞날\*\*이다/.test(p)));
+      bite('91일 전이면 운다', { gap: asOf(-91), batchMinutes: m }, /일 전\*\*이다/);
+      ok('89일 전은 조용하다', !with_({ gap: asOf(-89), batchMinutes: m }).some(p => /일 전\*\*이다/.test(p)));
+    }
     // 425(b): 큰 묶음 대조 둘(**오너의 계획 수가 나오는 행**)에 덫이 없었다 — 그 `if` 를 지워도
     //      selftest 가 녹색이었다. 주입한 큰 묶음 수로 두 경계를 각각 박는다.
     {
