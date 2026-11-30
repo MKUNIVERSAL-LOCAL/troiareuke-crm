@@ -122,7 +122,12 @@ test('취소·노쇼에 사유를 남기면 예약 상세와 이달 집계에 �
     return m;
   };
   const weeksAhead = Math.round((mondayOf(straddling).getTime() - mondayOf(new Date()).getTime()) / (7 * 24 * 60 * 60 * 1000));
-  expect(weeksAhead).toBeGreaterThan(0);
+  // 420(417~419 리뷰 H-1): 417 은 여기에 `toBeGreaterThan(0)` 을 적어 "오늘이 며칠이든 같은 조건" 이라고
+  //      말했는데, **오늘이 다음 달 1일과 같은 주**면 `weeksAhead === 0` 이라 그 단정에서 스스로 실패한다.
+  //      2026~2030 전수로 재니 **180일**(해마다 31~40일)이고 가장 가까운 자리는 **2026-12-28~31 나흘 연속**이다 —
+  //      417 이 고친 결함(달의 **앞** 1~6일)의 **반대쪽 끝**에서 관문이 다시 빨갰을 것이다.
+  //      0 이면 **이동 없이 지금 주가 이미 달 경계**이므로 그대로 확인하면 된다.
+  expect(weeksAhead).toBeGreaterThanOrEqual(0);
 
   await addReservation(page, acc, '10:00', { date: straddlingYmd });
   await dismissToasts(page);
@@ -137,8 +142,8 @@ test('취소·노쇼에 사유를 남기면 예약 상세와 이달 집계에 �
   await dismissToasts(page);
 
   // 그 주의 월요일은 **지난달**이다 — 월요일의 달로 셌다면 이 달 라벨도, 이 건도 보이지 않는다
+  // 420(리뷰 L-1): 417 은 라벨·건수·사유를 **따로** 단정해, `취소 1건` 이 **오늘의 달 줄**로도 충족됐다
+  //      (전수에서 1826일 중 1553일). 라벨부터 사유까지 **한 덩이로** 단정해 그 달 줄만 받게 한다.
   const straddleLabel = `${straddling.getMonth() + 1}월`;
-  await expect(summary).toContainText(straddleLabel);
-  await expect(summary).toContainText('취소 1건');
-  await expect(summary).toContainText('고객 일정 변경 1건');
+  await expect(summary).toContainText(`${straddleLabel} 취소 1건 · 노쇼 0건 — 고객 일정 변경 1건`);
 });
