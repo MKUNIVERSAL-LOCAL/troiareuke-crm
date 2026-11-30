@@ -195,21 +195,34 @@ function pastMark(text, at) {
 //      실측: 바닥을 100000 으로 올려도 selftest 통과). 414 가 ⑦ 에서 고친 "조용한 잠" 을 416 이
 //      새 검사에 다시 만든 것이다. **이유를 나눠 돌려주고**, git 호출을 주입해 덫을 박는다.
 function gitLogOnce() {
-  return execFileSync('git', ['log', '--name-only', '--format=%x01%H %ct'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+  // 425(417~419 리뷰 H-3): `--numstat` 으로 바꿔 **추가 줄**까지 읽는다 — 오너의 계획 수가 나오는
+  //      "큰 묶음"(추가 300줄 이상) 행을 기계가 겨루려면 그 수가 필요하다.
+  return execFileSync('git', ['log', '--numstat', '--format=%x01%H %ct'], { cwd: ROOT, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
 }
 function measureBatchMinutes(roadmap, gitLog = gitLogOnce) {
   let out;
   try {
     out = gitLog();
   } catch { return { kind: 'no-git' }; }
-  const time = new Map(), impl = new Map();
+  const time = new Map(), impl = new Map(), addedOf = new Map();
   for (const chunk of out.split(String.fromCharCode(1)).slice(1)) {
     const nl = chunk.indexOf(String.fromCharCode(10));
     const head = (nl < 0 ? chunk : chunk.slice(0, nl)).trim().split(/\s+/);
     if (head.length < 2) continue;
-    const files = (nl < 0 ? [] : chunk.slice(nl + 1).split(String.fromCharCode(10))).filter(Boolean);
+    const rows = (nl < 0 ? [] : chunk.slice(nl + 1).split(String.fromCharCode(10))).filter(Boolean);
+    // `--numstat` 의 줄은 `추가\t삭제\t경로` 다(이진 파일은 `-`). **추가만** 센다 — 삭제는 지우는
+    //      일이고 크기의 대리로는 추가가 맞다(425, 그 규칙을 9-4 에도 글자로 적었다).
+    const files = [];
+    let added = 0;
+    for (const r of rows) {
+      const m = /^(\d+|-)\t(\d+|-)\t(.+)$/.exec(r);
+      if (!m) continue;
+      if (m[1] !== '-') added += Number(m[1]);
+      files.push(m[3]);
+    }
     time.set(head[0], Number(head[1]) * 1000);
     impl.set(head[0], files.some(f => /^(src|e2e|server|electron|android|ios)\//.test(f)));
+    addedOf.set(head[0], added);
   }
   const short = new Map();
   for (const sha of time.keys()) short.set(sha.slice(0, 7), sha);
@@ -225,17 +238,33 @@ function measureBatchMinutes(roadmap, gitLog = gitLogOnce) {
   if (rows.length === 0) return { kind: 'no-hashes' };
   rows.sort((a, b) => a.n - b.n);
   const mins = [];
+  const bigMins = []; // 425: 추가 300줄 이상 — 오너의 계획 수가 이 참조류에서 나온다
+  let pairs = 0, recMins = 0;
   for (let i = 1; i < rows.length; i += 1) {
     const prev = rows[i - 1], cur = rows[i];
     if (cur.n !== prev.n + 1) continue;
+    pairs += 1;
     const min = (time.get(cur.sha) - time.get(prev.sha)) / 60000;
     if (min <= 0 || min > 180) continue;
-    if (impl.get(cur.sha)) mins.push(min);
+    if (!impl.get(cur.sha)) { recMins += 1; continue; }
+    mins.push(min);
+    if ((addedOf.get(cur.sha) ?? 0) >= 300) bigMins.push(min);
   }
   if (mins.length < 30) return { kind: 'too-few', n: mins.length }; // 표본이 적으면 "쟀다" 고 말할 수 없다
   mins.sort((a, b) => a - b);
-  const q = p => mins[Math.min(mins.length - 1, Math.floor(mins.length * p))];
-  return { kind: 'ok', n: mins.length, median: Math.round(q(0.5)), p90: Math.round(q(0.9)) };
+  bigMins.sort((a, b) => a - b);
+  const pick = (arr, p) => arr[Math.min(arr.length - 1, Math.floor(arr.length * p))];
+  const q = p => pick(mins, p);
+  return {
+    kind: 'ok',
+    n: mins.length,
+    median: Math.round(q(0.5)),
+    p90: Math.round(q(0.9)),
+    pairs,
+    rec: recMins,
+    // 425: 큰 묶음은 표본이 작아 **없을 수도** 있다 — 그때는 null 로 두고 ⑪ 이 찍기만 한다
+    big: bigMins.length === 0 ? null : { n: bigMins.length, median: Math.round(pick(bigMins, 0.5)), p90: Math.round(pick(bigMins, 0.9)) },
+  };
 }
 
 /**
@@ -291,7 +320,21 @@ function unitClaimProblems(gap, measured, log) {
     }
     return out;
   }
-  log(`⑪ 단위 실측 — 구현 묶음 ${measured.n}개 · 중앙 ${measured.median}분(적힘 ${mid[1]}) · 9할 ${measured.p90}분(적힘 ${p90[1]})`);
+  // 425(417~419 리뷰 H-3): 오너의 **계획 수**(8~12 영업일)는 "큰 묶음" 행에서 나오는데 419 는 그
+  //      행을 기계에 걸지 않았다 — 손으로 적은 수가 계획을 정하고 있었다. 그 행도 겨룬다.
+  const big = /큰 묶음\([^)]*\)은 \*\*(\d+)개\*\* · 중앙 \*\*(\d+)분\*\* · 9할 \*\*(\d+)분\*\*/.exec(sec);
+  const bigSaid = big ? { n: Number(big[1]), median: Number(big[2]), p90: Number(big[3]) } : null;
+  log(`⑪ 단위 실측 — 구현 묶음 ${measured.n}개(쌍 ${measured.pairs ?? "?"} 중 기록·가드 ${measured.rec ?? "?"}) · 중앙 ${measured.median}분(적힘 ${mid[1]}) · 9할 ${measured.p90}분(적힘 ${p90[1]}) · 큰 묶음 ${measured.big ? `${measured.big.n}개 · 중앙 ${measured.big.median}분 · 9할 ${measured.big.p90}분` : "없음"}(적힘 ${bigSaid ? `${bigSaid.n}개 · ${bigSaid.median}분 · ${bigSaid.p90}분` : "없음"})`);
+  if (!bigSaid) {
+    out.push(`${GAP}: 9-4 에서 **큰 묶음** 수를 읽지 못했다 — 오너의 계획 수가 그 행에서 나오므로 "큰 묶음(추가 300줄 이상)은 **N개** · 중앙 **N분** · 9할 **N분**" 꼴로 적으세요(425)`);
+  } else if (measured.big) {
+    if (Math.abs(measured.big.median - bigSaid.median) > UNIT_TOL) {
+      out.push(`${GAP}: 9-4 가 큰 묶음 중앙 **${bigSaid.median}분** 이라고 적었는데 다시 재면 **${measured.big.median}분**이다(${measured.big.n}개) — **계획 수가 이 수에서 나온다**(425)`);
+    }
+    if (Math.abs(measured.big.p90 - bigSaid.p90) > UNIT_TOL) {
+      out.push(`${GAP}: 9-4 가 큰 묶음 9할 **${bigSaid.p90}분** 이라고 적었는데 다시 재면 **${measured.big.p90}분**이다(${measured.big.n}개) — 계획 수의 상한이 이 수다(425)`);
+    }
+  }
   if (Math.abs(measured.median - Number(mid[1])) > UNIT_TOL) {
     out.push(`${GAP}: 9-4 가 "구현 묶음 중앙 **${mid[1]}분**" 이라고 적었는데 커밋 시각으로 다시 재면 **${measured.median}분**이다(${measured.n}개) — 9절의 시간·영업일이 이 수에 걸려 있다(416)`);
   }
@@ -751,6 +794,18 @@ function selftest() {
     bite('잰 시각이 너무 낡으면 운다', { gap: base.gap.replace(/\d{4}-\d{2}-\d{2}([^\n]{0,60}기준)/g, '2020-01-01$1'), batchMinutes: m }, /일 전\*\*이다/);
     bite('잰 시각이 앞날이면 운다', { gap: base.gap.replace(/\d{4}-\d{2}-\d{2}([^\n]{0,60}기준)/g, '2099-01-01$1'), batchMinutes: m }, /앞날\*\*이다/);
     ok('잰 시각이 있으면 조용하다', !with_({ batchMinutes: m }).some(p => /언제 잰 수인지/.test(p)));
+    // 425(b): 큰 묶음 대조 둘(**오너의 계획 수가 나오는 행**)에 덫이 없었다 — 그 `if` 를 지워도
+    //      selftest 가 녹색이었다. 주입한 큰 묶음 수로 두 경계를 각각 박는다.
+    {
+      const dec = /큰 묶음\([^)]*\)은 \*\*(\d+)개\*\* · 중앙 \*\*(\d+)분\*\* · 9할 \*\*(\d+)분\*\*/.exec(base.gap);
+      const said = { n: Number(dec[1]), median: Number(dec[2]), p90: Number(dec[3]) };
+      const withBig = big => ({ batchMinutes: { ...m, big } });
+      ok('큰 묶음이 적힌 수와 같으면 조용하다', !with_(withBig(said)).some(p => /큰 묶음/.test(p)));
+      bite('큰 묶음 중앙이 틀리면 운다', withBig({ ...said, median: said.median + 9 }), /큰 묶음 중앙/);
+      bite('큰 묶음 9할이 틀리면 운다', withBig({ ...said, p90: said.p90 + 9 }), /큰 묶음 9할/);
+      ok('큰 묶음도 허용 오차 안이면 조용하다', !with_(withBig({ ...said, median: said.median + 8, p90: said.p90 + 8 })).some(p => /큰 묶음/.test(p)));
+      bite('큰 묶음 문장이 없으면 운다', { gap: base.gap.replace('큰 묶음(추가 300줄 이상)은', '큰 묶음은'), batchMinutes: m }, /\*\*큰 묶음\*\* 수를 읽지 못했다/);
+    }
     ok('git 을 못 돌리면 신고하지 않는다(환경 차이)', with_({ batchMinutes: { kind: 'no-git' } }).every(p => !/9-4|단위 실측 절/.test(p)));
     bite('해시를 한 개도 못 읽으면 신고한다', { batchMinutes: { kind: 'no-hashes' } }, /커밋 해시를 한 개도 읽지 못해/);
     ok('표본이 적으면 신고하지 않는다(환경 차이)', with_({ batchMinutes: { kind: 'too-few', n: 3 } }).every(p => !/9-4|단위 실측 절/.test(p)));
@@ -758,7 +813,10 @@ function selftest() {
     {
       const sec = 60;
       const fake = (rowsText, log) => measureBatchMinutes(rowsText, () => log);
-      const chunk = (sha, t, files) => String.fromCharCode(1) + `${sha} ${t}` + String.fromCharCode(10) + files.join(String.fromCharCode(10)) + String.fromCharCode(10);
+      // 425: `--numstat` 꼴(`추가\t삭제\t경로`)로 주입한다 — 가드가 추가 줄을 읽기 때문이다.
+      const chunkAdded = (sha, t, files, added) => String.fromCharCode(1) + `${sha} ${t}` + String.fromCharCode(10)
+        + files.map(f => `${added}\t0\t${f}`).join(String.fromCharCode(10)) + String.fromCharCode(10);
+      const chunk = (sha, t, files) => chunkAdded(sha, t, files, 10);
       // 422(417~419 리뷰 H-2): 418 은 간격을 **전부 30분**으로 주입해 **분산이 0** 이었다 — 그래서
       //      `median` 을 최소값·상수·p90 과 뒤바꿔도, `n` 을 상수로 둬도 **전부 통과**했다(리뷰가
       //      변이 다섯으로 실측). ⑪ 이 9-4 와 대조하는 수가 바로 그 둘인데 산출이 무방비였던 것이다.
@@ -785,6 +843,19 @@ function selftest() {
       ok('중앙을 중앙으로 센다', got.median === 100);
       ok('9할을 9할로 센다', got.p90 === 170);
       ok('중앙과 9할이 서로 다른 수다', got.median !== got.p90 && got.median !== got.n);
+      // 425: 큰 묶음(추가 300줄 이상)을 **추가 줄로 가르는지** — 주입 자료는 전부 작은 묶음이다
+      ok('작은 묶음만 있으면 큰 묶음은 없다', got.big === null);
+      {
+        // 같은 자료에 추가 400줄짜리 묶음 둘을 더하면 큰 묶음이 둘로 잡힌다
+        const bigSha1 = '4000050', bigSha2 = '4000051'; // 앞 7자가 서로 다르다
+        const bigGit = gitText + chunkAdded(bigSha1, tNow + 40 * sec, ['src/big1.tsx'], 400) + chunkAdded(bigSha2, tNow + 80 * sec, ['src/big2.tsx'], 400);
+        // 주입 자료의 마지막 묶음은 500 + gaps.length = 536 이므로 537·538 로 이어 붙인다
+        const bigRoad = roadmapText + `- [x] 537 — 큰 묶음. 커밋 ${bigSha1}. ` + String.fromCharCode(10)
+          + `- [x] 538 — 큰 묶음. 커밋 ${bigSha2}. ` + String.fromCharCode(10);
+        const gotBig = fake(bigRoad, bigGit);
+        ok('추가 줄로 큰 묶음을 가른다', gotBig.big !== null && gotBig.big.n === 2);
+        ok('큰 묶음의 중앙도 잰다', gotBig.big.median === 40);
+      }
       ok('git 이 던지면 no-git', measureBatchMinutes(roadmapText, () => { throw new Error('nope'); }).kind === 'no-git');
       ok('해시가 없으면 no-hashes', fake('- [x] 500 — 해시가 없다.' + String.fromCharCode(10), gitText).kind === 'no-hashes');
       ok('표본이 적으면 too-few', fake(roadmapText.split(String.fromCharCode(10)).slice(0, 5).join(String.fromCharCode(10)), gitText).kind === 'too-few');
