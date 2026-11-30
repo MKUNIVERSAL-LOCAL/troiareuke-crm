@@ -1033,6 +1033,8 @@ function selftest() {
         trap('열거는 바로 앞 범위와만 짝짓는다', reviewItemListProblems('s.md', '- [x] 425 — 393~396 리뷰를 보고 417~419 리뷰를 전부 반영했다(항목: H-1~H-5 · M-1~M-9 · L-1~L-12)', counts).length === 0);
         // 428(e): `항목:` 이라는 **낱말만** 적은 산문은 열거가 아니다(내 428 줄이 그렇게 걸렸다)
         trap('낱말만 적은 항목: 은 열거가 아니다', reviewItemListProblems('s.md', '- [x] 428 — 417~419 리뷰 H-3 를 전부 반영했다. `항목:` 열거는 앞 범위와 짝짓는다', counts).some(p => /항목 열거가 없다/.test(p)));
+        // 428(f): 인라인 코드 안의 인용도 주장이 아니다 — 내 428 줄이 그렇게 걸렸다
+        trap('백틱 안의 전부 반영은 주장이 아니다', reviewItemListProblems('s.md', '- [x] 428 — 425 줄은 `417~419 리뷰 … 전부 반영(항목: …)` 으로 적었다', counts).length === 0);
         trap('이름이 뒤따르면 열거로 읽는다', reviewItemListProblems('s.md', '- [x] 428 — 417~419 리뷰를 전부 반영했다(항목: H-1~H-5 · M-1~M-9 · L-1~L-12)', counts).length === 0);
         trap('앞의 낱말을 건너뛰고 뒤의 열거를 찾는다', reviewItemListProblems('s.md', '- [x] 428 — `항목:` 꼴로 적는다. 417~419 리뷰를 전부 반영했다(항목: H-1~H-5 · M-1~M-9 · L-1~L-12)', counts).length === 0);
       }
@@ -2116,7 +2118,10 @@ function reviewItemListProblems(rel, text, counts = new Map(), floorNo = 421) {
   const DECL = /(\d{3,4})~(\d{3,4})\s*(?:분|리뷰)/g;
   for (const line of text.split(/\r?\n/)) {
     // 421(b): 인용 안의 "전부 반영" 은 주장이 아니다(따옴표 안을 지우고 본다 — ⑨ 가 펜스를 지우는 뜻).
-    const plain = line.replace(/"[^"]*"/g, ' ');
+    // 428(f): 인용부호에 이어 **인라인 코드**(백틱)도 지운다 — 내 428 줄이 425 의 문장을 `…` 안에
+    //      인용했는데 그것을 주장으로 읽었다(같은 교훈을 한 밤에 두 번: 따옴표·백틱).
+    //      ⑨ 의 hiddenForClaims 와 같은 사상이다.
+    const plain = line.replace(/"[^"]*"/g, ' ').replace(/`[^`]*`/g, ' ');
     if (!/전부 반영/.test(plain)) continue;
     const decls = [...line.matchAll(DECL)];
     if (decls.length === 0) continue;
