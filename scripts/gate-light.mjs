@@ -79,7 +79,8 @@ const flagPath = path.join(outDir, `gate${label}.flags`);
 // 398(393~396 리뷰 L-1): 이 경고에 `.gate/` 를 **박아 두었다** — `--out` 을 주면 있지도 않은 경로를
 //      알려 준다. 기록에 그대로 옮겨 적는 자리이므로 **실제 로그 자리**를 적는다.
 if (positional.length === 0) {
-  process.stdout.write(`⚠ 묶음 번호를 주지 않았습니다 — 로그가 ${path.relative(ROOT, logPath) || logPath}(날짜 이름)로 갑니다. 기록에는 이 파일 이름을 적으세요(390).\n`);
+  // 400(397~399 리뷰 L-3): `|| logPath` 는 도달할 수 없었다(logPath 에 늘 파일 이름이 있다) — 지웠다
+  process.stdout.write(`⚠ 묶음 번호를 주지 않았습니다 — 로그가 ${path.relative(ROOT, logPath)}(날짜 이름)로 갑니다. 기록에는 이 파일 이름을 적으세요(390).\n`);
 }
 fs.writeFileSync(logPath, `# 경량 게이트 ${label} — ${new Date().toISOString()}\n`);
 

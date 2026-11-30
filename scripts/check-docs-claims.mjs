@@ -1042,6 +1042,19 @@ function selftest() {
       trap('가드가 함수 안에만 있고 아무도 부르지 않으면 잡는다', hookProblems('h', ['#!/usr/bin/env bash', 'run_guards() {', '  out=$(node scripts/check-a.mjs) || exit 1', '}', 'exit 0'].join('\n'), ['check-a']).some(p => /함수/.test(p)));
       trap('그 함수를 부르면 조용하다', hookProblems('h', ['#!/usr/bin/env bash', 'run_guards() {', '  out=$(node scripts/check-a.mjs) || exit 1', '}', 'run_guards', 'exit 0'].join('\n'), ['check-a']).length === 0);
       trap('조건 안의 exit 0 은 여전히 정상이다', hookProblems('h', ['#!/usr/bin/env bash', 'if [ "$SKIP" = "1" ]; then', '  exit 0', 'fi', 'out=$(node scripts/check-a.mjs) || exit 1', 'exit 0'].join('\n'), ['check-a']).length === 0);
+      // 400(397~399 리뷰 M-1): 397 의 깊이 셈이 **한 줄 블록에서 +1 을 남겨** 그 뒤의 맨 왼쪽
+      //      `exit 0` 을 '조건 안' 으로 보냈다(신고는 '깊이를 잃었다' 뿐이고 그 줄 이름은 불리지 않았다).
+      //      그리고 정당한 한 줄 블록만 있어도 가드가 멈췄다 — 둘 다 거짓이다.
+      const oneLineBlock = ['#!/usr/bin/env bash', 'if [ -n "$X" ]; then :; fi'];
+      trap('한 줄 블록 뒤의 조건 없는 exit 0 을 이름까지 집는다', hookProblems('h', [...oneLineBlock, 'exit 0', 'out=$(node scripts/check-a.mjs) || exit 1'].join('\n'), ['check-a']).some(p => /조건 없이/.test(p)));
+      trap('정당한 한 줄 블록만 있으면 조용하다', hookProblems('h', [...oneLineBlock, 'out=$(node scripts/check-a.mjs) || exit 1', 'exit 0'].join('\n'), ['check-a']).length === 0);
+      trap('한 줄 for 블록도 깊이를 남기지 않는다', hookProblems('h', ['#!/usr/bin/env bash', 'for f in a b; do :; done', 'out=$(node scripts/check-a.mjs) || exit 1', 'exit 0'].join('\n'), ['check-a']).length === 0);
+      // 400(리뷰 M-2): 따옴표 안의 영어 낱말을 블록 여닫기로 세어 거짓 경보가 났다
+      trap('따옴표 안의 for 는 블록이 아니다', hookProblems('h', ['#!/usr/bin/env bash', 'echo "주의: for 루프를 확인하세요" >&2', 'out=$(node scripts/check-a.mjs) || exit 1', 'exit 0'].join('\n'), ['check-a']).length === 0);
+      trap('따옴표 안의 if 도 블록이 아니다', hookProblems('h', ['#!/usr/bin/env bash', "echo '주의: if 문을 확인하세요' >&2", 'out=$(node scripts/check-a.mjs) || exit 1', 'exit 0'].join('\n'), ['check-a']).length === 0);
+      // 400(리뷰 H-3): **한 줄 함수** 안의 간접 호출 — 397 이 닫았다고 적은 바로 그 모양이 조용했다
+      trap('한 줄 함수 안에만 있는 가드를 잡는다', hookProblems('h', ['#!/usr/bin/env bash', 'run_guards() {', '  out=$(node scripts/check-a.mjs) || exit 1', '}', 'never() { run_guards; }', 'exit 0'].join('\n'), ['check-a']).some(p => /함수/.test(p)));
+      trap('한 줄 함수를 맨 바깥에서 부르면 조용하다', hookProblems('h', ['#!/usr/bin/env bash', 'run_guards() {', '  out=$(node scripts/check-a.mjs) || exit 1', '}', 'wrap() { run_guards; }', 'wrap', 'exit 0'].join('\n'), ['check-a']).length === 0);
       trap('while 블록 안의 exit 0 도 정상이다', hookProblems('h', ['#!/usr/bin/env bash', 'while read -r x; do', '  exit 0', 'done', 'out=$(node scripts/check-a.mjs) || exit 1'].join('\n'), ['check-a']).length === 0);
       trap('블록을 닫은 뒤의 exit 0 은 잡는다', hookProblems('h', ['#!/usr/bin/env bash', 'if [ "$SKIP" = "1" ]; then', '  echo 가', 'fi', 'exit 0', 'out=$(node scripts/check-a.mjs) || exit 1'].join('\n'), ['check-a']).some(p => /빠져나간다/.test(p)));
       // 387(381~383 리뷰 M-5): 반영 칸이 **끝난 묶음**을 "앞으로 닫을 묶음" 으로 가리키면 잡는다.
@@ -1117,6 +1130,11 @@ function selftest() {
       trap('없는 스크립트를 가리키는 면제는 잡는다', tableCoverageProblems(['check:a'], tBody, { 'check:gone': '사유' }).out.some(p => /낡은 면제다/.test(p)));
       trap('전부 행이 있으면 조용하다', tableCoverageProblems(['check:a', 'check:b'], tBody, {}).out.length === 0);
       trap('덮은 행 수를 센다', tableCoverageProblems(['check:a', 'check:b', 'check:c'], tBody, { 'check:c': '사유' }).covered === 2);
+      // 400(397~399 리뷰 L-1): 닫는 백틱을 `.` 로 둬서 **접두사 이름**이 남의 행에 가려졌다
+      trap('접두사 이름은 남의 행으로 세지 않는다', tableCoverageProblems(['check:a-conv', 'check:a'], ['| `npm run check:a-conv` | 설명 | client-ci |'].join('\n'), {}).out.some(p => /check:a` 행이 없다/.test(p)));
+      trap('이름이 정확히 맞는 행은 센다', tableCoverageProblems(['check:a'], ['| `npm run check:a` | 설명 | client-ci |'].join('\n'), {}).out.length === 0);
+      // 400(리뷰 M-4): 한 행도 알아보지 못하면 **아무것도 대조하지 않는다** — 그 사실을 센 수로 알린다
+      trap('아무 행도 못 읽으면 덮은 수가 0 이다', tableCoverageProblems(['check:a'], '표가 아닌 글', {}).covered === 0);
       trap('주장 0개 계열을 신고한다', familyFloorProblems({ 모듈: 0, 화면칸: 5 }).length === 1);
       trap('어느 계열인지 말한다', familyFloorProblems({ libUnits: 0 })[0].includes('libUnits'));
       trap('여러 계열이 비면 각각 신고한다', familyFloorProblems({ 모듈: 0, 함수: 0 }).length === 2);
@@ -2064,21 +2082,6 @@ function shellCode(text) {
  * (`node "$script" --help`)는 이 검사가 보지 못한다 — 이름이 그대로 있기 때문이다. 인수의 뜻을
  * 알아야 하는 판정이라 사람이 본다(㉒·게이트 쪽에 적어 둔 것과 같은 경계선, 352).
  */
-/** 그 줄이 **어떤 함수 몸 안**인가 (397, 393~396 리뷰 M-1) */
-function insideAnyFunc(lines, at) {
-  for (let i = 0; i < lines.length; i += 1) {
-    if (!/^\s*(?:function\s+)?[A-Za-z_][\w-]*\s*(?:\(\))?\s*\{/.test(lines[i])) continue;
-    if (!/\(\)|^\s*function\b/.test(lines[i])) continue;
-    let depth = 0;
-    for (let j = i; j < lines.length; j += 1) {
-      depth += (lines[j].match(/\{/g) || []).length;
-      depth -= (lines[j].match(/\}/g) || []).length;
-      if (j > i && at > i && at <= j && depth > 0) return true;
-      if (depth <= 0) break;
-    }
-  }
-  return false;
-}
 function hookProblems(rel, text, guards) {
   const out = [];
   const code = shellCode(text);
@@ -2104,13 +2107,19 @@ function hookProblems(rel, text, guards) {
   //      돌아오지 않으면 **그 사실을 신고**한다 — 깊이를 잃은 검사는 조용히 꺼진 검사다.
   const depths = [];
   let depth = 0;
+  // 400(397~399 리뷰 M-1): 397 은 "한 줄 안에서 상계한다" 고 적었지만 셈이 **닫기를 먼저 빼고 0 으로
+  //      자른 뒤 열기를 더해서**, 한 줄 블록(`if …; then :; fi`)이 깊이를 **+1 남겼다**. 조용히 꺼지는
+  //      대신 "깊이를 잃었다" 로 실패하게 돼 있어 **정당한 한 줄 블록만 있어도 가드가 멈추는** 자리였다.
+  //      이제 그 줄의 깊이를 **먼저 적고**, 다음 줄로 넘길 때 **열기와 닫기를 함께** 적용한다.
+  // 400(리뷰 M-2): 따옴표 안의 낱말을 여닫기로 세어 거짓 경보가 났다
+  //      (`echo "주의: for 루프를 확인하세요"` → "1겹 열린 채 끝났다"). 셈 전에 따옴표 안을 비운다.
+  const unquoted = l => l.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '');
   for (const line of lines) {
-    const bareLine = bare(line);
+    const bareLine = unquoted(bare(line));
     const opens = (bareLine.match(/(?:^|[;&|]\s*|\s)(?:if|while|until|for|case)\b/g) || []).length;
     const closes = (bareLine.match(/(?:^|[;&|]\s*|\s)(?:fi|done|esac)\b/g) || []).length;
-    depth = Math.max(0, depth - closes);
     depths.push(depth);
-    depth += opens;
+    depth = Math.max(0, depth + opens - closes);
   }
   if (depth !== 0) out.push(`${rel}: 셸 블록이 ${depth}겹 열린 채 끝났다 — 이 검사가 "조건 안/밖" 을 가릴 수 없다(깊이를 잃으면 조용히 꺼진다, 397)`);
   const firstGuard = lines.findIndex(l => guards.some(g => l.includes(g)));
@@ -2125,22 +2134,43 @@ function hookProblems(rel, text, guards) {
   // 397(리뷰 M-1): 함수 모양은 **둘**이다 — `name() {` 과 `function name {`(괄호 없는 bash 문법).
   //      그리고 "부르는 곳" 은 **불리는 함수 안**이어야 한다 — 리뷰가 `never() { run_guards; }` 로
   //      간접 호출만 두는 변이를 보였다(그 함수를 아무도 부르지 않으면 가드도 돌지 않는다).
+  // 400(397~399 리뷰 H-3 의 뒷면): 397 은 "부르는 자리가 다른 함수 안이면 그 함수도 불려야 한다 —
+  //      **한 단계만** 본다" 는 한계를 두었다. H-3 를 고쳐 한 줄 함수를 알아보게 하자, 그 한계가
+  //      `wrap() { run_guards; }` + 맨 바깥 `wrap` 이라는 **정당한 두 단계**를 거짓 경보로 만들었다
+  //      (새 덫이 그 자리에서 잡았다). 이제 **닿을 수 있는가**를 고정점으로 세어 한계를 없앴다.
+  const funcs = [];
   for (let i = 0; i < lines.length; i += 1) {
     if (!/^\s*(?:function\s+)?[A-Za-z_][\w-]*\s*(?:\(\))?\s*\{/.test(lines[i])) continue;
     if (!/\(\)|^\s*function\b/.test(lines[i])) continue; // `{` 그룹만 있는 줄은 함수가 아니다
-    let depth = 0;
-    let j = i;
-    for (; j < lines.length; j += 1) {
-      depth += (lines[j].match(/\{/g) || []).length;
-      depth -= (lines[j].match(/\}/g) || []).length;
-      if (depth <= 0) break;
+    let d = 0, end = -1;
+    for (let j = i; j < lines.length; j += 1) {
+      d += (lines[j].match(/\{/g) || []).length;
+      d -= (lines[j].match(/\}/g) || []).length;
+      if (d <= 0) { end = j; break; }
     }
-    const name = lines[i].trim().replace(/^function\s+/, '').split(/\s*[({]/)[0];
-    const calledAt = lines.map((l, k) => ({ l, k })).filter(({ l, k }) => (k < i || k > j) && new RegExp(`(^|[;&|\\s])${name}\\b`).test(l));
-    // 397: 부르는 자리가 **다른 함수 몸 안**이면 그 함수가 불려야 한다 — 한 단계만 본다(실용적 한계).
-    const calledOutside = calledAt.some(({ k }) => depths[k] !== undefined && !insideAnyFunc(lines, k));
-    const guardInside = lines.slice(i, j + 1).some(l => guards.some(g => l.includes(g)));
-    if (guardInside && !calledOutside) out.push(`${rel}: 가드 호출이 함수 \`${name}\` 안에만 있고 **그 함수를 부르는 곳이 없다** — 훅이 가드를 돌리지 않는다(395)`);
+    if (end < 0) continue; // 닫히지 않은 함수는 판정하지 않는다
+    funcs.push({ name: lines[i].trim().replace(/^function\s+/, '').split(/\s*[({]/)[0], start: i, end });
+  }
+  const ownersOf = k => funcs.filter(f => k >= f.start && k <= f.end);
+  const callSites = f => lines
+    .map((l, k) => ({ l, k }))
+    .filter(({ l, k }) => (k < f.start || k > f.end) && new RegExp(`(^|[;&|\\s])${f.name}\\b`).test(l));
+  const reachable = new Set();
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const f of funcs) {
+      if (reachable.has(f.name)) continue;
+      // 맨 바깥(어느 함수에도 안 든 줄)에서 불리거나, **이미 닿은 함수** 안에서 불리면 닿는다
+      const hit = callSites(f).some(({ k }) => {
+        const owners = ownersOf(k);
+        return owners.length === 0 || owners.some(o => reachable.has(o.name));
+      });
+      if (hit) { reachable.add(f.name); changed = true; }
+    }
+  }
+  for (const f of funcs) {
+    const guardInside = lines.slice(f.start, f.end + 1).some(l => guards.some(g => l.includes(g)));
+    if (guardInside && !reachable.has(f.name)) out.push(`${rel}: 가드 호출이 함수 \`${f.name}\` 안에만 있고 **그 함수에 닿는 길이 없다** — 훅이 가드를 돌리지 않는다(395·400)`);
   }
   return out;
 }
@@ -2431,14 +2461,19 @@ function gateCellTokens(cell, inherited) {
  * ㉘ 의 면제 — **표의 행이 아닌 `check:*`** 와 그 사유. 사유 없이 늘리지 말 것.
  * 낡으면 ㉘ 가 신고한다(없는 스크립트를 가리키거나, 행이 생겼는데도 남아 있으면).
  */
-const TABLE_EXEMPT = {
-  'check:e2e-types': '평범한 `tsc -p e2e --noEmit` 타입 검사다 — 고유한 가드가 아니라 §5 의 `release:checks` 행("e2e 타입")과 묶음 게이트의 T2 칸이 가리킨다',
-};
+// 400(397~399 리뷰 M-3): 399 는 `check:e2e-types` 를 면제하면서 **없는 문서 자리**를 사유로 적었다
+//      (§5 에 `release:checks` 라는 행은 없다 — 그 글자는 다른 행의 "어디서 돌아가는가" 칸에만 있다).
+//      거짓 신고를 피하려다 **사유 쪽에 거짓**을 넣은 것이라, 면제를 지우고 **§5 에 행을 더했다**.
+//      그래서 지금 이 목록은 비어 있는 것이 맞다 — 늘릴 때는 **문서에서 확인한 사유**만 적는다.
+const TABLE_EXEMPT = {};
 
 function tableCoverageProblems(names, body, exempt) {
   const out = [];
   const lines = body.split(/\r?\n/);
-  const hasRow = n => lines.some(l => new RegExp(`^\\| .npm run ${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.`).test(l));
+  // 400(397~399 리뷰 L-1): 닫는 백틱 자리에 `.`(아무 글자)를 써서 **다른 가드 이름의 접두사**인
+  //      이름이 "덮였다" 로 세어졌다(`check:e2e` 가 `check:e2e-conv` 행에 가려졌다 — 리뷰 실측).
+  //      이름 뒤에는 **백틱이나 칸 구분**이 와야 한다.
+  const hasRow = n => lines.some(l => new RegExp(`^\\s*\\|\\s*\\**\`?npm run ${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\`?(?![\\w:-])`).test(l));
   let covered = 0;
   for (const n of names) {
     if (hasRow(n)) {
@@ -3262,6 +3297,10 @@ function serverTestClaims(text, rel) {
     const { out: missing, covered } = tableCoverageProblems(checkNames, gateBody, TABLE_EXEMPT);
     console.log(`[check-docs-claims] ㉘ check:* ${checkNames.length}종 중 §5 표에 ${covered}행 · 사유 적은 면제 ${Object.keys(TABLE_EXEMPT).length}종`);
     for (const p of missing) problems.push(`${briefForGate}: ${p}`);
+    // 400(397~399 리뷰 M-4): ㉘ 에 **바닥이 없었다** — ㉒ 에는 `rows.length === 0` 이 있는데
+    //      ㉘ 는 한 행도 못 읽어도 조용했다(표 모양이 바뀌면 ㉘ 가 전부 "행이 없다" 로 울거나,
+    //      이름 읽기가 깨지면 아무것도 대조하지 않는다). 덮은 행이 0 이면 그 사실을 신고한다.
+    if (covered === 0) problems.push(`${briefForGate}: §5 표에서 가드 행을 한 개도 알아보지 못했다 — ㉘ 가 아무것도 대조하지 않는다(표기가 바뀌었는가?, 400)`);
   }
 }
 
