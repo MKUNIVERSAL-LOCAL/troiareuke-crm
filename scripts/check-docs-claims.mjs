@@ -1026,6 +1026,11 @@ function selftest() {
         trap('괄호가 없어도 열거를 요구한다', reviewItemListProblems('s.md', road(425), counts).some(p => /항목 열거가 없다/.test(p)));
         trap('괄호가 없어도 수를 겨룬다', reviewItemListProblems('s.md', '- [x] 425 — 417~419 리뷰를 전부 반영했다(항목: H-1~H-5 · M-1~M-9 · L-1~L-3)', counts).some(p => /L 가 12건인데 열거한 이름은 3개/.test(p)));
         trap('괄호 없는 꼴도 맞으면 조용하다', reviewItemListProblems('s.md', '- [x] 425 — 417~419 리뷰를 전부 반영했다(항목: H-1~H-5 · M-1~M-9 · L-1~L-12)', counts).length === 0);
+        // 442(427~430 리뷰 L-7): **200 상한**에 덫이 없었다 — 떼어도 조용했다(자릿수가 큰 범위로
+        //      반복을 늘리는 것을 막는 장치인데 재현 수단이 없었다). 상한이 살아 있으면 그 범위는
+        //      **읽히지 않아** 열거가 0개로 신고된다 — 상한을 떼면 2000000개로 신고되어 수가 달라진다.
+        trap('자릿수가 큰 범위는 읽지 않는다', reviewItemListProblems('s.md', '- [x] 425 — 417~419 리뷰를 전부 반영했다(항목: H-1~H-2000000 · M-1~M-9 · L-1~L-12)', counts).some(p => /H 가 5건인데 열거한 이름은 0개/.test(p)));
+        trap('상한 안의 범위는 읽는다', reviewItemListProblems('s.md', '- [x] 425 — 417~419 리뷰를 전부 반영했다(항목: H-1~H-5 · M-1~M-9 · L-1~L-12)', counts).length === 0);
         trap('수를 셀 수 없으면 새 줄에서만 신고한다', reviewItemListProblems('s.md', '- [x] 425 — 500~502 리뷰를 전부 반영했다(항목: H-1)', counts).some(p => /셀 수가 없다/.test(p)));
         trap('과거 줄은 건너뛴다', reviewItemListProblems('s.md', '- [x] 300 — 200~202 리뷰를 전부 반영했다', counts).length === 0);
         trap('건너뛴 자리를 센다', reviewItemListProblems('s.md', '- [x] 300 — 200~202 리뷰를 전부 반영했다', counts).skipped === 1);
@@ -2286,6 +2291,10 @@ function reviewItemListProblems(rel, text, counts = new Map(), floorNo = 421) {
  * 있어야 그 토막을 읽는다 — 옛 기록들이 쓰는 `아직 열려 있다`(서술) 꼴은 **목록이 아니라서** 보지
  * 않는다. 그래서 지금 이 검사가 겨루는 자리는 **열린 항목을 목록으로 적은 기록**뿐이고, 그 수를
  * 로그에 찍는다(0이면 "겨룰 것이 없다" 고 말한다 — 조용히 통과하지 않는다, 389 의 교훈).
+ * ㉣ **인용과 닫음을 가리지 못한다**(442 에서 겪었다): 과거 묶음 줄에 `[442 정정]` 을 달면서 출처를
+ * "427~430 리뷰 L-1" 로 적었더니 **그 묶음(421)이 L-1 을 닫았다**고 읽어 신고했다. 꼴을 바꿔
+ * 적는 쪽("427~430 리뷰가 **L-1** 로 짚었다")으로 피했다 — 인용 가리기를 넣으면 이번엔 **진짜
+ * 닫음**을 놓칠 수 있어, **적는 쪽의 규약**으로 둔다(421(b)·428(f) 가 따옴표·백틱에서 배운 선과 같다).
  */
 function openItemProblems(rel, text, roadmap) {
   const out = [];
