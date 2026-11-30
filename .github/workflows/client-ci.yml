@@ -97,6 +97,9 @@ jobs:
         run: npm run check:e2e-types
       - name: Distribution invariants (no-redownload policy)
         run: node scripts/check-distribution-invariants.mjs
+      # 407: 릴리스 경로가 **돌 수 있는 상태**인지 — 11-30 에 두 결함이 릴리스 날에야 드러났다
+      - name: Release path runnable (steps, npm/file targets, spawn shape)
+        run: npm run check:release-path
 
   # 핵심 사용 흐름 E2E 스모크 (파일럿 준비 5/5) — 로컬 모드 빌드를 브라우저로 통과시켜
   # 가입→온보딩→고객 등록→예약→결제가 릴리스마다 깨지지 않았음을 보장한다.

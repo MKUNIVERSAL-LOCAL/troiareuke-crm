@@ -156,6 +156,8 @@ flags.E = step('E', 'e2e 빌드', 'npm', ['run', 'build:e2e']);
 flags.P = 'SKIP'; // 전체 Playwright — 메모리 부족 중단 이력, 오너 지시 뒤에만
 process.stdout.write('P 전체 Playwright: SKIP (메모리 규칙)\n');
 flags.D = step('D', '배포 불변', 'node', ['scripts/check-distribution-invariants.mjs']);
+// 407: 릴리스 경로가 **돌 수 있는 상태인가** — 11-30 에 두 결함이 릴리스 날에야 드러났다
+flags.X2 = step('X2', '릴리스 경로', 'node', ['scripts/check-release-path.mjs']);
 flags.R = step('R', '라우트', 'node', ['scripts/check-routes.mjs']);
 flags.C = step('C', '규칙 커버리지', 'node', ['scripts/check-rule-coverage.mjs']);
 flags.V = step('V', '화면 칸 커버리지', 'node', ['scripts/check-testid-coverage.mjs']); // 276
