@@ -260,6 +260,7 @@ function measureBatchMinutes(roadmap, gitLog = gitLogOnce) {
     n: mins.length,
     median: Math.round(q(0.5)),
     p90: Math.round(q(0.9)),
+    max: Math.round(mins[mins.length - 1]), // 427(리뷰 L-2)
     pairs,
     rec: recMins,
     // 425: 큰 묶음은 표본이 작아 **없을 수도** 있다 — 그때는 null 로 두고 ⑪ 이 찍기만 한다
@@ -328,6 +329,12 @@ function unitClaimProblems(gap, measured, log) {
   if (!bigSaid) {
     out.push(`${GAP}: 9-4 에서 **큰 묶음** 수를 읽지 못했다 — 오너의 계획 수가 그 행에서 나오므로 "큰 묶음(추가 300줄 이상)은 **N개** · 중앙 **N분** · 9할 **N분**" 꼴로 적으세요(425)`);
   } else if (measured.big) {
+    // 427(420~425 리뷰 M-1): 425 는 "개수·중앙·9할을 대조한다" 고 적었는데 **개수는 로그에만** 있었다.
+    //      표본 수는 큰 묶음이 생길 때마다 **늘기만** 하므로 ±3 을 허용하고, 그보다 벌어지면 신고한다
+    //      (그 폭을 넘으면 9-4 의 표가 다른 표본을 말하는 것이다).
+    if (Math.abs(measured.big.n - bigSaid.n) > 3) {
+      out.push(`${GAP}: 9-4 가 큰 묶음 **${bigSaid.n}개** 라고 적었는데 다시 세면 **${measured.big.n}개**다 — 표가 다른 표본을 말한다(허용 ±3, 427)`);
+    }
     if (Math.abs(measured.big.median - bigSaid.median) > UNIT_TOL) {
       out.push(`${GAP}: 9-4 가 큰 묶음 중앙 **${bigSaid.median}분** 이라고 적었는데 다시 재면 **${measured.big.median}분**이다(${measured.big.n}개) — **계획 수가 이 수에서 나온다**(425)`);
     }
@@ -804,6 +811,9 @@ function selftest() {
       bite('큰 묶음 중앙이 틀리면 운다', withBig({ ...said, median: said.median + 9 }), /큰 묶음 중앙/);
       bite('큰 묶음 9할이 틀리면 운다', withBig({ ...said, p90: said.p90 + 9 }), /큰 묶음 9할/);
       ok('큰 묶음도 허용 오차 안이면 조용하다', !with_(withBig({ ...said, median: said.median + 8, p90: said.p90 + 8 })).some(p => /큰 묶음/.test(p)));
+      // 427(420~425 리뷰 M-1): **개수** 대조에는 덫이 없었다 — 그 `if` 를 지워도 통과했다.
+      bite('큰 묶음 개수가 크게 틀리면 운다', withBig({ ...said, n: said.n + 4 }), /큰 묶음 \*\*\d+개\*\* 라고 적었는데/);
+      ok('큰 묶음 개수 ±3 은 조용하다', !with_(withBig({ ...said, n: said.n + 3 })).some(p => /다른 표본을 말한다/.test(p)));
       bite('큰 묶음 문장이 없으면 운다', { gap: base.gap.replace('큰 묶음(추가 300줄 이상)은', '큰 묶음은'), batchMinutes: m }, /\*\*큰 묶음\*\* 수를 읽지 못했다/);
     }
     ok('git 을 못 돌리면 신고하지 않는다(환경 차이)', with_({ batchMinutes: { kind: 'no-git' } }).every(p => !/9-4|단위 실측 절/.test(p)));
@@ -824,8 +834,12 @@ function selftest() {
       //      되게 하고 넷을 각각 단정한다. 3시간(180분) 넘는 간격은 빠지므로 그것까지 셈에 넣는다.
       //      간격 10~180분 18개 + 190~400분은 버려진다 → 표본 18개? 바닥(30)에 걸리므로 10~180 을
       //      **두 바퀴** 돌려 36개를 만들고, 마지막에 1000분 하나를 더해 상한을 시험한다.
+      // 427(420~425 리뷰 M-10): 422 는 10~180분을 **두 바퀴** 돌려 값이 둘씩 짝지어 있었다 —
+      //      그래서 분위 색인을 **하나 올려도** 같은 값이 나오고 `floor`→`ceil` 도 조용했다.
+      //      **서로 다른 37값**(4·8·…·148분)으로 바꾼다: 37 은 홀수라 `37*0.5 = 18.5` 이고
+      //      `floor`(18)과 `ceil`(19)이 **다른 값**을 가리킨다.
       const gaps = [];
-      for (let round = 0; round < 2; round += 1) for (let g = 10; g <= 180; g += 10) gaps.push(g);
+      for (let g = 4; g <= 148; g += 4) gaps.push(g);
       let gitText = '', roadmapText = '';
       let tNow = 1700000000;
       const shaOf = i => String(1000000 + i) + String(i).padStart(2, '0'); // 앞 7자가 서로 다른 가짜 해시
@@ -839,22 +853,43 @@ function selftest() {
       const got = fake(roadmapText, gitText);
       // 10~180분 두 바퀴 = 36개. 정렬하면 [10,10,20,20,…,180,180] 이라 중앙(18번째, floor(36*0.5))은 100,
       //      9할(floor(36*0.9)=32번째)은 170, 최대는 180 — 셋이 서로 다르다.
-      ok('주입한 git 출력으로 실제로 잰다(개수)', got.kind === 'ok' && got.n === 36);
-      ok('중앙을 중앙으로 센다', got.median === 100);
-      ok('9할을 9할로 센다', got.p90 === 170);
-      ok('중앙과 9할이 서로 다른 수다', got.median !== got.p90 && got.median !== got.n);
+      // 4·8·…·148 (37값) → 중앙은 색인 floor(37*0.5)=18 → 76, 9할은 floor(37*0.9)=33 → 136, 최대 148
+      ok('주입한 git 출력으로 실제로 잰다(개수)', got.kind === 'ok' && got.n === 37);
+      ok('중앙을 중앙으로 센다', got.median === 76);
+      ok('9할을 9할로 센다', got.p90 === 136);
+      ok('최대도 잰다', got.max === 148); // 427(리뷰 L-2): 422 는 "최대" 를 단정하지 않았다
+      ok('중앙·9할·최대·개수가 서로 다른 수다', new Set([got.median, got.p90, got.max, got.n]).size === 4);
       // 425: 큰 묶음(추가 300줄 이상)을 **추가 줄로 가르는지** — 주입 자료는 전부 작은 묶음이다
       ok('작은 묶음만 있으면 큰 묶음은 없다', got.big === null);
       {
         // 같은 자료에 추가 400줄짜리 묶음 둘을 더하면 큰 묶음이 둘로 잡힌다
-        const bigSha1 = '4000050', bigSha2 = '4000051'; // 앞 7자가 서로 다르다
-        const bigGit = gitText + chunkAdded(bigSha1, tNow + 40 * sec, ['src/big1.tsx'], 400) + chunkAdded(bigSha2, tNow + 80 * sec, ['src/big2.tsx'], 400);
-        // 주입 자료의 마지막 묶음은 500 + gaps.length = 536 이므로 537·538 로 이어 붙인다
-        const bigRoad = roadmapText + `- [x] 537 — 큰 묶음. 커밋 ${bigSha1}. ` + String.fromCharCode(10)
-          + `- [x] 538 — 큰 묶음. 커밋 ${bigSha2}. ` + String.fromCharCode(10);
+        // 427(420~425 리뷰 H-2): 425 는 큰 묶음 둘을 **둘 다 40분** 간격으로 주입해 `median === p90 === 40`
+        //      이었다 — 422 가 주 표본에서 고친 **분산 0** 을 큰 묶음 자료에 다시 만든 것이다(일곱 번째).
+        //      셋·서로 다른 간격(20·50·90분)으로 바꿔 중앙 50·9할 90·최대 90 이 갈리게 한다.
+        const bigSha1 = '4000050', bigSha2 = '4000051', bigSha3 = '4000052'; // 앞 7자가 서로 다르다
+        const bigGit = gitText
+          + chunkAdded(bigSha1, tNow + 20 * sec, ['src/big1.tsx'], 400)
+          + chunkAdded(bigSha2, tNow + 70 * sec, ['src/big2.tsx'], 400)
+          + chunkAdded(bigSha3, tNow + 160 * sec, ['src/big3.tsx'], 400);
+        // 주입 자료의 마지막 묶음은 500 + gaps.length 이므로 **식으로** 이어 붙인다(427, 리뷰 H-1:
+        //      422 가 자료를 줄이면서 번호를 글자로 둬 541 이 되어 **연속쌍이 아니게** 됐다)
+        const nextNo = 500 + gaps.length + 1;
+        const bigRoad = roadmapText + `- [x] ${nextNo} — 큰 묶음. 커밋 ${bigSha1}. ` + String.fromCharCode(10)
+          + `- [x] ${nextNo + 1} — 큰 묶음. 커밋 ${bigSha2}. ` + String.fromCharCode(10)
+          + `- [x] ${nextNo + 2} — 큰 묶음. 커밋 ${bigSha3}. ` + String.fromCharCode(10);
         const gotBig = fake(bigRoad, bigGit);
-        ok('추가 줄로 큰 묶음을 가른다', gotBig.big !== null && gotBig.big.n === 2);
-        ok('큰 묶음의 중앙도 잰다', gotBig.big.median === 40);
+        // 간격 20·50·90 → 중앙은 색인 floor(3*0.5)=1 → 50, 9할은 floor(3*0.9)=2 → 90
+        ok('추가 줄로 큰 묶음을 가른다', gotBig.big !== null && gotBig.big.n === 3);
+        ok('큰 묶음의 중앙도 잰다', gotBig.big.median === 50);
+        ok('큰 묶음의 9할도 잰다', gotBig.big.p90 === 90);
+        ok('큰 묶음의 중앙과 9할이 서로 다른 수다', gotBig.big.median !== gotBig.big.p90);
+        // 427(리뷰 M-2): 문턱 **300** 에 경계가 없었다 — 299 는 빠지고 300 은 들어가는지 본다
+        const edgeGit = gitText + chunkAdded('4000060', tNow + 30 * sec, ['src/e1.tsx'], 299);
+        const edgeRoad = roadmapText + `- [x] ${nextNo} — 문턱 아래. 커밋 4000060. ` + String.fromCharCode(10);
+        ok('추가 299줄은 큰 묶음이 아니다', fake(edgeRoad, edgeGit).big === null);
+        const edgeGit2 = gitText + chunkAdded('4000061', tNow + 30 * sec, ['src/e2.tsx'], 300);
+        const edgeRoad2 = roadmapText + `- [x] ${nextNo} — 문턱 바로. 커밋 4000061. ` + String.fromCharCode(10);
+        ok('추가 300줄은 큰 묶음이다', fake(edgeRoad2, edgeGit2).big?.n === 1);
       }
       ok('git 이 던지면 no-git', measureBatchMinutes(roadmapText, () => { throw new Error('nope'); }).kind === 'no-git');
       ok('해시가 없으면 no-hashes', fake('- [x] 500 — 해시가 없다.' + String.fromCharCode(10), gitText).kind === 'no-hashes');
@@ -866,12 +901,15 @@ function selftest() {
       const lastT = tNow; // 422: 주입 자료의 마지막 커밋 시각(등간격이 아니다)
       const restSha = '200000041';
       const restGit = gitText + extra(restSha, lastT + 1000 * sec, ['src/y.tsx']); // 1000분 뒤 = 쉬는 시간
-      const restRoad = roadmapText + `- [x] 541 — 쉬고 돌아왔다. 커밋 ${restSha.slice(0, 7)}. ` + String.fromCharCode(10);
+      // 427(리뷰 H-1): **422 가 이 번호를 541 로 둬 두 덫이 꺼져 있었다** — 주입 자료의 마지막 묶음이
+      //      536 이라 541 은 연속쌍이 아니고, 그래서 `n === got.n` 이 무엇을 해도 참이었다. 식으로 적는다.
+      const nextRest = 500 + gaps.length + 1;
+      const restRoad = roadmapText + `- [x] ${nextRest} — 쉬고 돌아왔다. 커밋 ${restSha.slice(0, 7)}. ` + String.fromCharCode(10);
       // 422: 고정 숫자(40)가 아니라 **기준선과 같은지**로 단정한다 — 주입 자료를 바꿔도 뜻이 남는다.
       ok('3시간 넘는 간격은 세지 않는다', fake(restRoad, restGit).n === got.n);
       const docSha = '300000041';
       const docGit = gitText + extra(docSha, lastT + 30 * sec, ['docs/x.md']);
-      const docRoad = roadmapText + `- [x] 541 — 문서만 고쳤다. 커밋 ${docSha.slice(0, 7)}. ` + String.fromCharCode(10);
+      const docRoad = roadmapText + `- [x] ${nextRest} — 문서만 고쳤다. 커밋 ${docSha.slice(0, 7)}. ` + String.fromCharCode(10);
       ok('기록·가드 묶음은 구현 표본이 아니다', fake(docRoad, docGit).n === got.n);
     }
   }
