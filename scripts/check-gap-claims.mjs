@@ -262,8 +262,15 @@ function unitClaimProblems(gap, measured, log) {
   // 419(398 규칙): 이 수는 묶음이 쌓이면 움직인다 — **언제 잰 수인지**를 글자로 요구한다.
   //      398 이 "언제 잰 수인지 함께 적는다" 를 세운 뒤에도 416 은 9-4 에 그 날짜를 적지 않았고,
   //      리뷰가 "같은 푸시 안에서 이미 낡았다" 를 세 수에서 찾았다(M-1).
-  if (!/(\d{4}-\d{2}-\d{2})[^\n]{0,60}기준/.test(sec)) {
+  // 422(리뷰 M-3): 419 의 이 검사는 **존재 검사**일 뿐이어서 `2020-01-01 … 기준` 도, 측정과 무관한
+  //      날짜 문장도 통과했다. 날짜를 **읽어서** ㉠ 앞날이 아닌지 ㉡ 너무 낡지 않았는지(90일) 본다.
+  const asOf = /(\d{4}-\d{2}-\d{2})[^\n]{0,60}기준/.exec(sec);
+  if (!asOf) {
     out.push(`${GAP}: 9-4 에 **언제 잰 수인지**가 없다(YYYY-MM-DD … 기준 꼴) — 이 수는 묶음이 쌓이면 움직인다(398 규칙, 419)`);
+  } else {
+    const days = (Date.now() - Date.parse(asOf[1] + "T00:00:00")) / 86400000;
+    if (days < -1) out.push(`${GAP}: 9-4 의 잰 시각 ${asOf[1]} 이 **앞날**이다 — 아직 오지 않은 시각으로 잰 수를 적을 수 없다(422)`);
+    else if (days > 90) out.push(`${GAP}: 9-4 의 잰 시각 ${asOf[1]} 이 **${Math.round(days)}일 전**이다 — 1단위가 몇 분인지 다시 재서 9-4 를 고치세요(90일 상한, 422)`);
   }
   const mid = /구현 묶음 중앙 \*\*(\d+)분\*\*/.exec(sec);
   const p90 = /9할 \*\*(\d+)분\*\*/.exec(sec);
@@ -727,11 +734,22 @@ function selftest() {
     const m = { kind: 'ok', n: 81, median: 32, p90: 48 }; // 덫의 입력(실측값이 아니다)
     ok('지금 9-4 의 수는 실측과 맞는다', with_({ batchMinutes: base.batchMinutes }).every(p => !/9-4 가/.test(p)));
     bite('중앙값이 틀리면 운다', { batchMinutes: { ...m, median: 75 } }, /구현 묶음 중앙 \*\*\d+분\*\*" 이라고 적었는데/);
+    // 422(리뷰 M-4): 위 덫은 차이 42 라서 **tol 41 까지 조용**했다 — 그 폭은 영업일로 약 7.9일이고
+    //      8~12 영업일 구간 전체보다 크다. **경계 둘**(차이 9 는 울고, 차이 8 은 조용)을 박는다.
+    {
+      const dec = /구현 묶음 중앙 \*\*(\d+)분\*\*/.exec(base.gap);
+      const mid = Number(dec[1]);
+      bite('허용 오차보다 1분 넘으면 운다', { batchMinutes: { ...m, median: mid + 9 } }, /구현 묶음 중앙/);
+      ok('허용 오차 안이면 조용하다', !with_({ batchMinutes: { ...m, median: mid + 8 } }).some(p => /구현 묶음 중앙/.test(p)));
+    }
     bite('9할 값이 틀리면 운다', { batchMinutes: { ...m, p90: 120 } }, /9할 \*\*\d+분\*\*" 이라고 적었는데/);
     bite('9-4 절이 사라지면 운다', { gap: base.gap.replace('### 9-4.', '### 9-9.'), batchMinutes: m }, /단위 실측 절/);
     bite('9-4 에서 수를 읽지 못하면 운다', { gap: base.gap.replace(/구현 묶음 중앙 \*\*\d+분\*\*/, '구현 묶음은 짧다'), batchMinutes: m }, /읽지 못했다 — ⑪ 이 아무것도 대조하지 않는다/);
     // 419(398 규칙): 잰 시각이 없으면 운다 — 날짜를 지우고 확인한다
     bite('9-4 에 잰 시각이 없으면 운다', { gap: base.gap.replace(/\d{4}-\d{2}-\d{2}([^\n]{0,60}기준)/g, '언젠가$1'), batchMinutes: m }, /언제 잰 수인지/);
+    // 422(리뷰 M-3): 낡은 날짜·앞날 날짜도 잡는다
+    bite('잰 시각이 너무 낡으면 운다', { gap: base.gap.replace(/\d{4}-\d{2}-\d{2}([^\n]{0,60}기준)/g, '2020-01-01$1'), batchMinutes: m }, /일 전\*\*이다/);
+    bite('잰 시각이 앞날이면 운다', { gap: base.gap.replace(/\d{4}-\d{2}-\d{2}([^\n]{0,60}기준)/g, '2099-01-01$1'), batchMinutes: m }, /앞날\*\*이다/);
     ok('잰 시각이 있으면 조용하다', !with_({ batchMinutes: m }).some(p => /언제 잰 수인지/.test(p)));
     ok('git 을 못 돌리면 신고하지 않는다(환경 차이)', with_({ batchMinutes: { kind: 'no-git' } }).every(p => !/9-4|단위 실측 절/.test(p)));
     bite('해시를 한 개도 못 읽으면 신고한다', { batchMinutes: { kind: 'no-hashes' } }, /커밋 해시를 한 개도 읽지 못해/);
@@ -741,16 +759,32 @@ function selftest() {
       const sec = 60;
       const fake = (rowsText, log) => measureBatchMinutes(rowsText, () => log);
       const chunk = (sha, t, files) => String.fromCharCode(1) + `${sha} ${t}` + String.fromCharCode(10) + files.join(String.fromCharCode(10)) + String.fromCharCode(10);
-      // 묶음 40개: 구현 묶음은 30분, 기록 묶음은 2분 — 구현만 세면 중앙 30분이다
-      let gitText = "", roadmapText = "";
-      for (let i = 0; i < 41; i += 1) {
-        const sha = String(1000000 + i) + String(i).padStart(2, '0'); // 앞 7자가 서로 다른 가짜 해시
-        const t = 1700000000 + i * 30 * sec;
-        gitText += chunk(sha, t, ['src/x.tsx']);
-        roadmapText += `- [x] ${500 + i} — 무언가. 커밋 ${sha.slice(0, 7)}. ` + String.fromCharCode(10);
-      }
+      // 422(417~419 리뷰 H-2): 418 은 간격을 **전부 30분**으로 주입해 **분산이 0** 이었다 — 그래서
+      //      `median` 을 최소값·상수·p90 과 뒤바꿔도, `n` 을 상수로 둬도 **전부 통과**했다(리뷰가
+      //      변이 다섯으로 실측). ⑪ 이 9-4 와 대조하는 수가 바로 그 둘인데 산출이 무방비였던 것이다.
+      //      간격을 **10·20·…·400분**으로 서로 다르게 주어 중앙·9할·최대·개수가 **모두 다른 수**가
+      //      되게 하고 넷을 각각 단정한다. 3시간(180분) 넘는 간격은 빠지므로 그것까지 셈에 넣는다.
+      //      간격 10~180분 18개 + 190~400분은 버려진다 → 표본 18개? 바닥(30)에 걸리므로 10~180 을
+      //      **두 바퀴** 돌려 36개를 만들고, 마지막에 1000분 하나를 더해 상한을 시험한다.
+      const gaps = [];
+      for (let round = 0; round < 2; round += 1) for (let g = 10; g <= 180; g += 10) gaps.push(g);
+      let gitText = '', roadmapText = '';
+      let tNow = 1700000000;
+      const shaOf = i => String(1000000 + i) + String(i).padStart(2, '0'); // 앞 7자가 서로 다른 가짜 해시
+      gitText += chunk(shaOf(0), tNow, ['src/x.tsx']);
+      roadmapText += `- [x] 500 — 무언가. 커밋 ${shaOf(0).slice(0, 7)}. ` + String.fromCharCode(10);
+      gaps.forEach((g, i) => {
+        tNow += g * sec;
+        gitText += chunk(shaOf(i + 1), tNow, ['src/x.tsx']);
+        roadmapText += `- [x] ${501 + i} — 무언가. 커밋 ${shaOf(i + 1).slice(0, 7)}. ` + String.fromCharCode(10);
+      });
       const got = fake(roadmapText, gitText);
-      ok('주입한 git 출력으로 실제로 잰다', got.kind === 'ok' && got.n === 40 && got.median === 30);
+      // 10~180분 두 바퀴 = 36개. 정렬하면 [10,10,20,20,…,180,180] 이라 중앙(18번째, floor(36*0.5))은 100,
+      //      9할(floor(36*0.9)=32번째)은 170, 최대는 180 — 셋이 서로 다르다.
+      ok('주입한 git 출력으로 실제로 잰다(개수)', got.kind === 'ok' && got.n === 36);
+      ok('중앙을 중앙으로 센다', got.median === 100);
+      ok('9할을 9할로 센다', got.p90 === 170);
+      ok('중앙과 9할이 서로 다른 수다', got.median !== got.p90 && got.median !== got.n);
       ok('git 이 던지면 no-git', measureBatchMinutes(roadmapText, () => { throw new Error('nope'); }).kind === 'no-git');
       ok('해시가 없으면 no-hashes', fake('- [x] 500 — 해시가 없다.' + String.fromCharCode(10), gitText).kind === 'no-hashes');
       ok('표본이 적으면 too-few', fake(roadmapText.split(String.fromCharCode(10)).slice(0, 5).join(String.fromCharCode(10)), gitText).kind === 'too-few');
@@ -758,15 +792,16 @@ function selftest() {
       //      ㉠ 3시간 넘는 간격은 묶음 시간이 아니라 세션 사이의 쉬는 시간이다
       //      ㉡ 기록·가드 묶음은 "구현 묶음" 표본이 아니다
       const extra = (sha, t, files) => chunk(sha, t, files);
-      const lastT = 1700000000 + 40 * 30 * sec;
+      const lastT = tNow; // 422: 주입 자료의 마지막 커밋 시각(등간격이 아니다)
       const restSha = '200000041';
       const restGit = gitText + extra(restSha, lastT + 1000 * sec, ['src/y.tsx']); // 1000분 뒤 = 쉬는 시간
       const restRoad = roadmapText + `- [x] 541 — 쉬고 돌아왔다. 커밋 ${restSha.slice(0, 7)}. ` + String.fromCharCode(10);
-      ok('3시간 넘는 간격은 세지 않는다', fake(restRoad, restGit).n === 40);
+      // 422: 고정 숫자(40)가 아니라 **기준선과 같은지**로 단정한다 — 주입 자료를 바꿔도 뜻이 남는다.
+      ok('3시간 넘는 간격은 세지 않는다', fake(restRoad, restGit).n === got.n);
       const docSha = '300000041';
       const docGit = gitText + extra(docSha, lastT + 30 * sec, ['docs/x.md']);
       const docRoad = roadmapText + `- [x] 541 — 문서만 고쳤다. 커밋 ${docSha.slice(0, 7)}. ` + String.fromCharCode(10);
-      ok('기록·가드 묶음은 구현 표본이 아니다', fake(docRoad, docGit).n === 40);
+      ok('기록·가드 묶음은 구현 표본이 아니다', fake(docRoad, docGit).n === got.n);
     }
   }
   // 414: ⑩ 의 로그가 **읽은 전체 수**를 찍는지 — 검사와 다른 경로로 수를 구하면(412 가 그랬다)
