@@ -3,7 +3,7 @@ import { formatPrice, formatWon, formatPhoneInput, matchesSearch, parseISODate, 
 import { splitPercent } from '../src/lib/percent';
 import { renameTagInSegments } from '../src/lib/segmentFilterRule';
 import { summarizeRebook, describeRebookSummary, entriesInMonth, sanitizeRebookLog, trimRebookLog, rebookKey, MAX_REBOOK_LOG, type RebookLogEntry, entryDay } from '../src/lib/rebookStatsRule';
-import { reasonOptions, labelFor, isPresetReason, normalizeReasonText, summarizeReasons, describeReasonSummary, compareReasonMonths, describeReasonTrend, MAX_REASON_TEXT } from '../src/lib/cancelReasonRule';
+import { reasonOptions, labelFor, isPresetReason, normalizeReasonText, summarizeReasons, describeReasonSummary, compareReasonMonths, describeReasonTrend, reasonLines, MAX_REASON_TEXT } from '../src/lib/cancelReasonRule';
 import { parseCountedQty, buildCountRows, countSummary, rowsToSave, describeCountSummary, countNote, zeroingRows, describeStockDrift, describeStockSkips } from '../src/lib/stockCountRule';
 import { diffReservation, statusChange, describeChange, describeEntryHead, sanitizeHistory, trimHistory, historyFor, statusLabel, MAX_PER_RESERVATION, type HistoryEntry } from '../src/lib/reservationHistoryRule';
 import { reorderSuggestions, reorderListText, describeReorderRow, REORDER_EMPTY } from '../src/lib/reorderRule';
@@ -2494,6 +2494,26 @@ test('취소 사유 추세 — 지난달 자료가 없으면 비교하지 않는
   expect(describeReasonTrend(t2)).toBe('지난달 대비 취소 -2 · 매장 쪽 사유 -1 (지난달 사유 기록 1건 기준)');
   // 변화가 없으면 그 사실을 말한다
   expect(describeReasonTrend(compareReasonMonths(prev, prev))).toBe('지난달과 취소·노쇼 건수가 같습니다');
+
+  // ── 달마다 한 줄 · 추세는 살아남은 첫 줄에만 (430, 420~425 리뷰 M-7) ──
+    // 424 는 이 판단을 화면 안에 두고 **색인 0**(보고 있는 달)에만 추세를 붙였다. 그러면 그 달에
+    // 취소·노쇼가 0건일 때 그 줄이 걸러진 뒤 **남는 줄에 꼬리말이 아예 없어진다** — 달이 바뀐 직후
+    // 흔한 상태이고, 예약 화면 스펙의 자료로는 만들 수 없어 스펙이 물지 못한다.
+    const lineFor = (empty: string[]) => (month: string, withTrend: boolean) =>
+      (empty.includes(month) ? null : `${month}${withTrend ? ' +추세' : ''}`);
+
+    // ㉠ 보고 있는 달을 먼저 넘기면 그 순서가 그대로 남는다
+    expect(reasonLines(['2026-12', '2026-11'], lineFor([]))).toEqual(['2026-12 +추세', '2026-11']);
+
+    // ㉡ **앵커 달이 비면** 남는 첫 줄이 추세를 받는다(색인으로 붙이면 아무 줄도 받지 못한다)
+    expect(reasonLines(['2026-12', '2026-11'], lineFor(['2026-12']))).toEqual(['2026-11 +추세']);
+
+    // ㉢ 자료가 없는 달은 줄을 만들지 않는다(장식 UI 금지) — 둘 다 비면 줄이 없다
+    expect(reasonLines(['2026-12', '2026-11'], lineFor(['2026-12', '2026-11']))).toEqual([]);
+
+    // ㉣ 달이 하나뿐이어도 그 줄이 추세를 받는다
+    expect(reasonLines(['2026-12'], lineFor([]))).toEqual(['2026-12 +추세']);
+
 });
 
 test('지난달 계산 — 연말 경계 (253)', () => {

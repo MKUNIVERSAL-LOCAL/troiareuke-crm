@@ -150,4 +150,18 @@ test('취소·노쇼에 사유를 남기면 예약 상세와 이달 집계에 �
   //      흔한 경우 275자가 됐다. 그 달의 글이 **자기 줄의 맨 앞**에서 시작하는지로 못 박는다.
   const straddleSpan = summary.locator(`span`).filter({ hasText: straddleLabel }).first();
   await expect(straddleSpan).toHaveText(new RegExp(`^${straddleLabel} 취소`));
+  // 430(420~425 리뷰 M-8): 위 단정은 **라벨로 골라** 보므로 두 줄의 순서를 뒤집어도 통과한다 —
+  //      424 가 고친 핵심(**보고 있는 달을 먼저**)이 기계 밖이었다. 아래로 못 박는다.
+  //      조건부인 이유: 앵커 달(오늘+N주)이 **오늘의 달과 같을 때만** 그 달에 자료가 있다고 보장된다
+  //      (1일이 월요일인 달이 이어지면 앵커가 자료 없는 달에 놓일 수 있다 — 그때는 M-7 의 고침대로
+  //      살아남은 첫 줄이 먼저 온다).
+  const anchorDate = new Date();
+  anchorDate.setDate(anchorDate.getDate() + weeksAhead * 7);
+  if (anchorDate.getMonth() === new Date().getMonth()) {
+    await expect(summary.locator(`span`).first()).toContainText(`${anchorDate.getMonth() + 1}월`);
+  }
+  // 430: 추세 꼬리말이 **어느 줄에 붙는가**는 이 스펙의 자료로는 못 문다 — 두 달 모두 추세가 붙으려면
+  //      각 달의 **지난달에도** 자료가 있어야 하고, 여기서는 straddling 달의 지난달이 비어 있다
+  //      (변이로 확인: 추세를 모든 줄에 붙여도 이 스펙은 통과했다). 그래서 **헛도는 단정을 두지 않고**
+  //      그 판단을 순수 규칙 reasonLines 로 꺼내 lib-units 스펙에서 못 박았다(420~425 리뷰 M-7).
 });

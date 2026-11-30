@@ -177,5 +177,25 @@ export function describeReasonTrend(t: ReasonTrend): string | null {
   return `지난달 대비 ${parts.join(' · ')}${basis}`;
 }
 
+/**
+ * 달마다 한 줄 — **추세 꼬리말은 살아남은 첫 줄에만** (430, 420~425 리뷰 M-7)
+ *
+ * 왜 순수 규칙으로 꺼냈나: 424 는 이 판단을 화면 안에 두고 **색인 0**(보고 있는 달)에만 추세를
+ * 붙였다. 그러면 **그 달에 취소·노쇼가 0건**이면 그 줄이 걸러진 뒤 남는 줄에 꼬리말이 **아예
+ * 없어진다**(달이 바뀐 직후 흔한 상태이고, 253 이 세운 뜻이 그 경우에 깨진다). 그런데 그 경우는
+ * 예약 화면 스펙의 자료로는 만들 수 없어 **스펙이 물지 못한다** — 그래서 규칙만 떼어내 `lib-units`
+ * 에서 단위로 못 박는다(이 저장소가 "헛도는 덫" 을 일곱 번 만든 뒤 세운 방식).
+ *
+ * `lineFor(month, withTrend)` 는 그 달의 글(없으면 `null`)을 돌려준다.
+ */
+export function reasonLines(months: string[], lineFor: (month: string, withTrend: boolean) => string | null): string[] {
+  const out: string[] = [];
+  for (const month of months) {
+    const text = lineFor(month, out.length === 0);
+    if (text) out.push(text);
+  }
+  return out;
+}
+
 // 319: `previousMonth` 는 `lib/format.ts` 한 곳으로 옮겼다 — AI 사용량 요약(GAP A-4)에도 같은 규칙이
 // 필요해져 두 벌이 될 자리였다. 부르는 쪽(예약 화면·스펙)은 `lib/format` 에서 가져온다.
