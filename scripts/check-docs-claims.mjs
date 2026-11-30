@@ -1015,6 +1015,9 @@ function selftest() {
       trap('열거가 모자라면 잡는다', reviewItemListProblems('s.md', '414~416 리뷰(HIGH 4·MED 6·LOW 8)를 **전부 반영**했다(항목: H-1·H-2·H-3·H-4 · M-1~M-6 · L-1·L-4)').some(p => /L 가 8건인데 열거한 이름은 2개/.test(p)));
       trap('열거가 맞으면 조용하다', reviewItemListProblems('s.md', '414~416 리뷰(HIGH 4·MED 6·LOW 8)를 **전부 반영**했다(항목: H-1~H-4 · M-1~M-6 · L-1~L-8)').length === 0);
       trap('전부 반영이 아니면 열거를 요구하지 않는다', reviewItemListProblems('s.md', '414~416 리뷰(HIGH 4·MED 6·LOW 8) 가운데 둘을 반영했다').length === 0);
+      // 421(b): **인용된** "전부 반영" 은 주장이 아니다 — 첫 실행에서 내 묶음 줄이 그렇게 걸렸다
+      trap('인용된 전부 반영은 주장이 아니다', reviewItemListProblems('s.md', '417~419 리뷰(HIGH 5·MED 9·LOW 12) 중 열둘을 닫았다 — "전부 반영" 이라고 적지 않는다').length === 0);
+      trap('인용 밖의 주장은 그대로 본다', reviewItemListProblems('s.md', '417~419 리뷰(HIGH 5·MED 9·LOW 12)를 전부 반영했다 — "그 리뷰" 는 어제 것이다').some(p => /항목 열거가 없다/.test(p)));
       trap('같은 이름을 두 번 적어도 한 개로 센다', reviewItemListProblems('s.md', '400~402 리뷰(HIGH 1·MED 0·LOW 0)를 **전부 반영**했다(항목: H-1·H-1)').length === 0);
       // 396(리뷰 M-1): 같은 뜻의 다른 낱말도 본다
       // 397(리뷰 M-4): **완료된 과거 서술**은 주장이 아니다(396 이 낸 거짓 경보 셋).
@@ -2087,7 +2090,11 @@ function reviewItemListProblems(rel, text) {
   const DECL = /(\d{3,4})~(\d{3,4})\s*(?:분|리뷰)\*{0,2}\s*\(\s*HIGH (\d+)[·,]\s*MED (\d+)[·,]\s*LOW (\d+)\s*\)/g;
   for (const line of text.split(/\r?\n/)) {
     for (const m of line.matchAll(DECL)) {
-      if (!/전부 반영/.test(line)) continue;
+      // 421(b): 첫 실행에서 **내 421 줄**이 걸렸다 — 그 줄은 "전부 반영" 을 **인용**해 말하고
+      //      있을 뿐 주장하지 않는다(제목이 `"리뷰 전부 반영" 을 보는 가드가 …` 다). 인용 안의
+      //      낱말은 주장이 아니므로 **따옴표 안을 지우고** 본다(⑨ 가 펜스를 지우는 것과 같은 뜻).
+      const plain = line.replace(/"[^"]*"/g, ' ');
+      if (!/전부 반영/.test(plain)) continue;
       const want = { H: Number(m[3]), M: Number(m[4]), L: Number(m[5]) };
       const list = /항목:\s*([^)]+)\)/.exec(line.slice(m.index));
       if (!list) {
