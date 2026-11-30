@@ -1007,6 +1007,15 @@ function selftest() {
       trap('HIGH 를 적지 않은 부분도 더한다', reviewSumProblems('s.md', '**381~383 분**(HIGH 0·MED 4·LOW 2)은 386(MED 2·LOW 1)·387(MED 2·LOW 1)에서').length === 0);
       trap('한 등급만 적은 부분도 더한다', reviewSumProblems('s.md', '**378~380 분**(HIGH 1·MED 5·LOW 11)은 382(HIGH 1·MED 3·LOW 3)·384(MED 2·LOW 3)·385(LOW 5)에서').length === 0);
       trap('수가 없는 괄호는 부분이 아니다', reviewSumProblems('s.md', '**381~383 분**(HIGH 2·MED 5·LOW 7)은 386(가드)·387(기록)에서').length === 0);
+      // 421(417~419 리뷰 H-4): 지금 쓰는 꼴("A~B 리뷰(HIGH …)")도 읽는가 — 383 뒤로 못 읽고 있었다
+      trap('리뷰 꼴 선언도 읽는다', reviewSumProblems('s.md', '414~416 리뷰(HIGH 4·MED 6·LOW 8)를 417(HIGH 1)·418(HIGH 2·MED 1·LOW 3)에서 반영했다').some(p => /MED|LOW/.test(p)));
+      trap('분 꼴 선언도 그대로 읽는다', reviewSumProblems('s.md', '**381~383 분**(HIGH 2·MED 5·LOW 7)은 386(HIGH 2·MED 2·LOW 6)에서').some(p => /MED/.test(p)));
+      // ㉗-2 — "전부 반영" 에는 항목 이름을 전부 적는다
+      trap('열거가 없으면 잡는다', reviewItemListProblems('s.md', '414~416 리뷰(HIGH 4·MED 6·LOW 8)를 **전부 반영**했다').some(p => /항목 열거가 없다/.test(p)));
+      trap('열거가 모자라면 잡는다', reviewItemListProblems('s.md', '414~416 리뷰(HIGH 4·MED 6·LOW 8)를 **전부 반영**했다(항목: H-1·H-2·H-3·H-4 · M-1~M-6 · L-1·L-4)').some(p => /L 가 8건인데 열거한 이름은 2개/.test(p)));
+      trap('열거가 맞으면 조용하다', reviewItemListProblems('s.md', '414~416 리뷰(HIGH 4·MED 6·LOW 8)를 **전부 반영**했다(항목: H-1~H-4 · M-1~M-6 · L-1~L-8)').length === 0);
+      trap('전부 반영이 아니면 열거를 요구하지 않는다', reviewItemListProblems('s.md', '414~416 리뷰(HIGH 4·MED 6·LOW 8) 가운데 둘을 반영했다').length === 0);
+      trap('같은 이름을 두 번 적어도 한 개로 센다', reviewItemListProblems('s.md', '400~402 리뷰(HIGH 1·MED 0·LOW 0)를 **전부 반영**했다(항목: H-1·H-1)').length === 0);
       // 396(리뷰 M-1): 같은 뜻의 다른 낱말도 본다
       // 397(리뷰 M-4): **완료된 과거 서술**은 주장이 아니다(396 이 낸 거짓 경보 셋).
       trap('나머지 절반은 … 에서 반영했다 는 조용하다', reflectBatchProblems('r.md', '나머지 절반은 390 에서 반영했다', 396).length === 0);
@@ -2005,7 +2014,12 @@ function trapFloorProblems(no, line, pairs) {
  */
 function reviewSumProblems(rel, text, roadmapForSum = '') {
   const out = [];
-  const TOTAL = /\*{0,2}(\d{3,4})~(\d{3,4}) 분\*{0,2}\(\s*HIGH (\d+)[·,]\s*MED (\d+)[·,]\s*LOW (\d+)\s*\)/g;
+  // 421(417~419 리뷰 H-4): 이 정규식이 범위와 `(HIGH` 사이에 **글자 " 분"** 을 요구해서,
+  //      지금 쓰는 꼴("414~416 리뷰(HIGH 4·MED 6·LOW 8)")을 **한 개도 읽지 못했다** — 로드맵에서
+  //      읽히는 선언은 **381~383 하나**뿐이었고, 그 뒤 리뷰 여섯의 선언은 아무도 보지 않았다.
+  //      그런데도 ㉗ 는 "선언 26개 · 어긋남 0건" 을 찍어 **잘 도는 것처럼 보였다**(그 26은 다른
+  //      문서에서 온 수다). 이 저장소에서 가장 무거운 품질 주장이 기계 사정거리 밖이었다.
+  const TOTAL = /\*{0,2}(\d{3,4})~(\d{3,4})\s*(?:분|리뷰)\*{0,2}\s*\(\s*HIGH (\d+)[·,]\s*MED (\d+)[·,]\s*LOW (\d+)\s*\)/g;
   // 389 고침: 부분은 **한 등급만** 적을 수도 있다(`385(LOW 5)`) — MED 를 요구하니 그 부분을
   //      못 읽어 합이 모자라 보였다(거짓 경보 하나를 내가 만들었다. 재며 알았다).
   const PART = /(\d{3,4})\(\s*(?:HIGH (\d+)\s*[·,]?\s*)?(?:MED (\d+)\s*[·,]?\s*)?(?:LOW (\d+)\s*)?\)/g;
@@ -2055,6 +2069,49 @@ function reviewSumProblems(rel, text, roadmapForSum = '') {
   }
   return out;
 }
+/**
+ * ㉗-2 **"전부 반영" 에는 항목을 열거한다** (421, 417~419 리뷰 H-4)
+ *
+ * 왜: 419 가 "414~416 리뷰(HIGH 4·MED 6·LOW 8)를 **전부 반영**했다" 고 적었는데, 그 리뷰의
+ * **L-2·L-3·L-7·L-8 은 저장소 어디에도 이름이 없었다**(리뷰가 전수로 찾았다). ㉗ 는 묶음별 괄호
+ * 수가 있을 때만 합을 겨루므로, 묶음 번호만 적는 지금 꼴("H-2 는 417, … 는 418")에서는 **아무것도
+ * 보지 않는다**. 그래서 선언 옆에 **항목 이름을 전부 적게** 하고 그 수를 등급별로 겨룬다.
+ *
+ * 꼴: `… 전부 반영**했다(항목: H-1·H-2 · M-1~M-3 · L-1·L-2)` — `A-B` 범위는 펼친다.
+ * 한계: 이름이 적혀 있다고 그 항목을 **옳게** 닫았다는 뜻은 아니다(그것은 리뷰가 본다).
+ *       "지적이 아니라 확인" 이나 "한계로 적었다" 도 **열거에는 들어간다** — 무엇을 어떻게 했는지는
+ *       묶음 글이 말하고, 기계는 **빠진 이름이 없는지**만 센다.
+ */
+function reviewItemListProblems(rel, text) {
+  const out = [];
+  const DECL = /(\d{3,4})~(\d{3,4})\s*(?:분|리뷰)\*{0,2}\s*\(\s*HIGH (\d+)[·,]\s*MED (\d+)[·,]\s*LOW (\d+)\s*\)/g;
+  for (const line of text.split(/\r?\n/)) {
+    for (const m of line.matchAll(DECL)) {
+      if (!/전부 반영/.test(line)) continue;
+      const want = { H: Number(m[3]), M: Number(m[4]), L: Number(m[5]) };
+      const list = /항목:\s*([^)]+)\)/.exec(line.slice(m.index));
+      if (!list) {
+        out.push(`${rel}: ${m[1]}~${m[2]} 리뷰를 "전부 반영" 이라고 적었는데 **항목 열거가 없다** — "항목: H-1·H-2 · M-1~M-3 · L-1" 꼴로 모든 항목 이름을 적으세요(421)`);
+        continue;
+      }
+      const got = { H: new Set(), M: new Set(), L: new Set() };
+      for (const tok of list[1].matchAll(/([HML])-(\d+)(?:\s*~\s*(?:([HML])-)?(\d+))?/g)) {
+        const grade = tok[1];
+        const from = Number(tok[2]);
+        const to = tok[4] === undefined ? from : Number(tok[4]);
+        if (tok[3] !== undefined && tok[3] !== grade) continue; // 등급이 섞인 범위는 읽지 않는다
+        for (let i = from; i <= to; i += 1) got[grade].add(i);
+      }
+      for (const g of ['H', 'M', 'L']) {
+        if (got[g].size !== want[g]) {
+          out.push(`${rel}: ${m[1]}~${m[2]} 리뷰의 ${g} 가 ${want[g]}건인데 열거한 이름은 ${got[g].size}개다(${[...got[g]].sort((a, b) => a - b).map(n => g + "-" + n).join("·") || "없음"}) — 빠진 항목을 적거나 "전부 반영" 을 고치세요(421)`);
+        }
+      }
+    }
+  }
+  return out;
+}
+
 /**
  * 셸 훅에서 **주석을 지운** 본문 (389, 384~387 리뷰 H-3)
  *
@@ -3082,8 +3139,15 @@ function serverTestClaims(text, rel) {
     claims389 += found.length;
     for (const p of found) problems.push(p);
   }
-  const totals389 = CURRENT_DOCS.filter(r => fs.existsSync(path.join(ROOT, r))).reduce((n, r) => n + (read(r).match(/분\*{0,2}\(\s*HIGH \d+/g) || []).length, 0);
-  console.log(`[check-docs-claims] ㉗ 리뷰 반영 수 선언 ${totals389}개 — 부분의 합 대조(어긋남 ${claims389}건)`);
+  // 421(리뷰 H-4): 세는 정규식도 " 분" 만 보고 있었다 — 지금 꼴("A~B 리뷰(HIGH …)")을 함께 센다.
+  //      그리고 **로드맵에서** 읽은 선언 수를 따로 찍는다: 전에는 다른 문서에서 온 26개에 가려
+  //      "로드맵 선언 1개" 라는 사실이 보이지 않았다(조용한 잠을 드러내는 규칙, 414 ⑩).
+  const DECL_COUNT = /(?:분|리뷰)\*{0,2}\s*\(\s*HIGH \d+/g;
+  const totals389 = CURRENT_DOCS.filter(r => fs.existsSync(path.join(ROOT, r))).reduce((n, r) => n + (read(r).match(DECL_COUNT) || []).length, 0);
+  const declRoadmap = (read(ROADMAP).match(DECL_COUNT) || []).length;
+  const items27 = reviewItemListProblems(ROADMAP, read(ROADMAP));
+  for (const p of items27) problems.push(p);
+  console.log(`[check-docs-claims] ㉗ 리뷰 반영 수 선언 ${totals389}개(그중 로드맵 ${declRoadmap}개) — 부분의 합 대조(어긋남 ${claims389}건) · ㉗-2 항목 열거 대조(어긋남 ${items27.length}건)`);
   if (totals389 === 0) problems.push(`지금 상태 문서에 "A~B 분(HIGH h·MED m·LOW l)" 선언이 없다 — ㉗ 가 아무것도 대조하지 않는다(389)`);
 }
 
