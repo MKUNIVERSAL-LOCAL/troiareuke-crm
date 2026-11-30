@@ -95,7 +95,40 @@ function verifiable(done, specExists) {
   return false;
 }
 
-function checkGap({ gap, roadmap, pkg, hasServerTests, specExists, scriptExists, fileExists, claimDocs = [] }) {
+/**
+ * ⑨ 가 보는 글에서 **펜스·인라인 코드를 공백으로** — 거기 적힌 수는 과거 인용이지 지금 주장이 아니다
+ * (398, 393~396 리뷰 M-3: 코드로 인용한 옛 수에 거짓 경보가 났다).
+ * 자리를 지키려고 **같은 길이의 공백**으로 바꾼다(앞을 되읽는 과거 표시 검사가 밀리지 않게).
+ * 한계: 진짜 주장을 코드로 감싸 적으면 ⑨ 가 비켜 간다 — 목록은 끝이 없다(378 의 교훈).
+ */
+function hiddenForClaims(md) {
+  const out = [];
+  let fence = null; // { ch, len }
+  for (const line of md.split('\n')) {
+    const m = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (m) {
+      const ch = m[1][0], len = m[1].length;
+      if (fence === null) fence = { ch, len };
+      else if (ch === fence.ch && len >= fence.len) fence = null;
+      out.push(' '.repeat(line.length));
+      continue;
+    }
+    out.push(fence === null ? line.replace(/`[^`\n]*`/g, s => ' '.repeat(s.length)) : ' '.repeat(line.length));
+  }
+  return out.join('\n');
+}
+
+/**
+ * 그 자리가 "과거다" 라고 밝힌 자리인지 — **주장 바로 앞**에 당시/그때가 있을 때만 과거다.
+ * 398(393~396 리뷰 L-6): 전에는 **앞 30자 아무 데나** 당시가 있으면 면제해서 `check:docs` 의
+ * markedPast(앞 24자, 바로 앞) 와 기준이 달랐다 — 같은 문서를 두 가드가 다르게 읽으면 어느 쪽도 못 믿는다.
+ */
+function pastMark(text, at) {
+  const before = text.slice(Math.max(0, at - 24), at);
+  return /(?:당시|그때)[\s)\]—–\-:,·*]*$|당시\s*\([^)]*\)[\s—–\-:,·*]*$|당시 기준[\s—–\-:,·*]*$/.test(before);
+}
+
+function checkGap({ gap, roadmap, pkg, hasServerTests, specExists, scriptExists, fileExists, claimDocs = [], log = () => {} }) {
   const problems = [];
   const tables = tablesOf(gap);
   const codes = new Set();
@@ -173,15 +206,40 @@ function checkGap({ gap, roadmap, pkg, hasServerTests, specExists, scriptExists,
       }
     }
     // 395: **한글 수사**도 읽는다 — 388 이 적은 모양이 "네 개" 였다. 숫자만 보면 그 자리를 못 잡는다.
-    const HANGUL_NUM = { 한: 1, 두: 2, 세: 3, 네: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9, 열: 10 };
-    for (const { rel, text } of claimDocs) {
-      for (const m of text.matchAll(/✅\s*(?:가\s*)?아닌\s*(?:줄|행)은?\s*\*{0,2}(\d+|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*\*{0,2}\s*(?:개|줄|행)/g)) {
-        const before = text.slice(Math.max(0, m.index - 30), m.index);
-        if (/당시|그때/.test(before)) continue; // 과거로 밝힌 자리는 그때의 사실이다
+    // 398(393~396 리뷰 M-2): 열까지만 알아서 **"스물두 개" 를 못 읽었다**(지금 실측이 바로 22다).
+    //      손으로 적는 대신 열·스물·서른·마흔에 한~아홉을 **붙여서 만든다**.
+    const ONES = { 한: 1, 두: 2, 세: 3, 네: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9 };
+    const TENS = { 열: 10, 스물: 20, 서른: 30, 마흔: 40 };
+    const HANGUL_NUM = { ...ONES, ...TENS };
+    for (const [tn, tv] of Object.entries(TENS)) for (const [on, ov] of Object.entries(ONES)) HANGUL_NUM[tn + on] = tv + ov;
+    // 긴 것부터 늘어놓는다 — `스물` 이 먼저 걸리면 `스물두` 를 2 로 읽는다
+    const NUM = ['\\d+', ...Object.keys(HANGUL_NUM).sort((a, b) => b.length - a.length)].join('|');
+    // 398(리뷰 M-2): 낱말 변종도 읽는다 — `완료(✅)가 아닌 행`·`미완 행은 4개` 는 조용히 지나갔다.
+    const MARK = '✅\\s*(?:가\\s*)?아닌|완료\\s*\\(\\s*✅\\s*\\)\\s*(?:가\\s*)?아닌|완료가\\s*아닌|미완(?:료)?';
+    const CLAIM = `(?:${MARK})\\s*(?:줄|행|항목)?은?\\s*\\*{0,2}\\s*(${NUM})\\s*\\*{0,2}\\s*(?:개|줄|행|항목)`;
+    const markRe = new RegExp(`(?:${MARK})`);
+    const claimRe = new RegExp(CLAIM);
+    // 바닥에서 쓰는 느슨한 셈 — 한글 낱말 아무것이나 받는다(`쉰 개`·`스물두어 개` 도 후보가 된다)
+    const countishRe = /(?:\d+|[가-힣]{1,4})\s*\*{0,2}\s*(?:개|줄|행|항목)/;
+    let matched = 0, floor = 0; // read 로 쓰면 파일 읽기 함수를 가린다
+    for (const { rel, text: raw } of claimDocs) {
+      const text = hiddenForClaims(raw);
+      for (const m of text.matchAll(new RegExp(CLAIM, 'g'))) {
+        if (pastMark(text, m.index)) continue; // 과거로 밝힌 자리는 그때의 사실이다
+        matched += 1;
         const claimed = /^\d+$/.test(m[1]) ? Number(m[1]) : HANGUL_NUM[m[1]];
         if (claimed !== notDone) problems.push(`${rel}: 적힌 "${m[0].trim()}" 가 실측과 다르다 — ${GAP} 의 표에서 ✅ 가 아닌 줄은 **${notDone}개**다(395)`);
       }
+      // 398(리뷰 M-2): **바닥** — 주장처럼 보이는 줄인데 ⑨ 가 한 군데도 읽지 못했으면 그 줄을 신고한다.
+      //      전에는 낱말만 바꾸면 **아무것도 대조하지 않고 조용히 통과**했다(가드가 꺼진 것과 같다).
+      for (const line of text.split(/\r?\n/)) {
+        if (!markRe.test(line) || !countishRe.test(line) || claimRe.test(line)) continue;
+        floor += 1;
+        problems.push(`${rel}: "${line.trim().slice(0, 60)}" 는 ✅ 가 아닌 줄 수를 적은 듯한데 ⑨ 가 읽지 못했다 — 적은 모양을 맞추거나 ⑨ 를 넓히세요(398)`);
+      }
     }
+    // 398(리뷰 M-2): 몇 개를 실제로 대조했는지 **찍는다** — 0 이면 가드가 꺼져 있다는 뜻이다
+    log(`⑨ ✅ 가 아닌 줄 실측 ${notDone}개 — 주장 ${matched}개 대조 · 읽지 못한 줄 ${floor}개(문서 ${claimDocs.length}곳)`);
   }
 
   // ⑥ 는 **표 밖의 글**(머리말·0절)만 본다 — 표의 항목 이름 "서버 테스트 0건·단위 프레임워크 없음" 은
@@ -279,6 +337,26 @@ function selftest() {
   ok('당시로 밝힌 과거 수는 면제', with_({ claimDocs: [{ rel: 'q.md', text: '11-26 당시 ✅ 아닌 행 23개' }] }).length === with_({ claimDocs: [] }).length);
   bite('한글 수사로 적은 수도 읽는다', { claimDocs: [{ rel: 'q.md', text: '✅ 가 아닌 줄은 **네 개**다' }] }, /실측과 다르다/);
   bite('줄/행 표기와 굵게도 읽는다', { claimDocs: [{ rel: 'q.md', text: '✅ 아닌 행은 7줄' }] }, /실측과 다르다/);
+  // 398(393~396 리뷰 M-2): 열까지만 알던 한글 수사 — 실측이 22 인데 `스물두 개` 를 2 로도 못 읽고 지나갔다
+  bite('스물 단위 수사도 읽는다', { claimDocs: [{ rel: 'q.md', text: '✅ 가 아닌 줄은 **스물세 개**다' }] }, /실측과 다르다/);
+  ok('맞는 스물 단위 수사는 조용하다', (() => {
+    const msg = with_({ claimDocs: [{ rel: 'q.md', text: '✅ 가 아닌 줄은 **1개**다' }] }).find(p => /실측과 다르다/.test(p));
+    const real = Number((/\*\*(\d+)개\*\*다/.exec(msg || '') || [])[1]);
+    const word = { 22: '스물두', 23: '스물세', 21: '스물한', 20: '스물' }[real];
+    if (!word) return true; // 실측이 스물 단위가 아니면 이 덫은 해당 없음
+    return with_({ claimDocs: [{ rel: 'q.md', text: `✅ 가 아닌 줄은 **${word} 개**다` }] }).length === with_({ claimDocs: [] }).length;
+  })());
+  // 398(리뷰 M-2): 낱말 변종 — 전에는 둘 다 **아무것도 대조하지 않고** 조용히 통과했다
+  bite('완료(✅)가 아닌 꼴도 읽는다', { claimDocs: [{ rel: 'q.md', text: '완료(✅)가 아닌 행은 4개다' }] }, /실측과 다르다/);
+  bite('미완 꼴도 읽는다', { claimDocs: [{ rel: 'q.md', text: '미완 행은 4개다' }] }, /실측과 다르다/);
+  // 398(리뷰 M-2): **바닥** — 낱말을 더 바꿔도 조용해지지 않는다(읽지 못했다고 말한다)
+  bite('읽지 못한 주장은 바닥이 신고한다', { claimDocs: [{ rel: 'q.md', text: '✅ 가 아닌 줄은 쉰 개다' }] }, /⑨ 가 읽지 못했다/);
+  ok('읽은 주장에는 바닥이 겹쳐 울지 않는다', !with_({ claimDocs: [{ rel: 'q.md', text: '✅ 가 아닌 줄은 **4개**다' }] }).some(p => /읽지 못했다/.test(p)));
+  // 398(리뷰 M-3): 펜스·인라인 코드 안의 과거 인용은 주장이 아니다 — 거짓 경보가 났던 자리
+  ok('펜스 안 인용은 면제', with_({ claimDocs: [{ rel: 'q.md', text: '```\n✅ 가 아닌 줄은 4개다\n```' }] }).length === with_({ claimDocs: [] }).length);
+  ok('인라인 코드 인용은 면제', with_({ claimDocs: [{ rel: 'q.md', text: '전에 `✅ 가 아닌 줄은 4개` 라고 적었다' }] }).length === with_({ claimDocs: [] }).length);
+  // 398(리뷰 L-6): 과거 표시 기준을 ② 와 같게 — **바로 앞**이 아니면 면제가 아니다
+  bite('멀리 떨어진 당시는 면제가 아니다', { claimDocs: [{ rel: 'q.md', text: '11-26 당시 세어 적어 둔 수를 그대로 옮긴다: ✅ 가 아닌 줄은 4개다' }] }, /실측과 다르다/);
   // 서버 테스트 0건 주장
   bite('서버 테스트 0건 주장', { gap: sub(base.gap, /서버 자동 테스트는 node 내장 러너 \*\*\d+건\*\*/, '서버 자동 테스트 0건') }, /사실이 아니다/);
   ok('표의 항목 이름 속 0건 은 잡지 않는다', !with_({}).some(p => /0건/.test(p)));
@@ -315,7 +393,7 @@ function selftest() {
 
 const problems = (() => {
   if (process.argv.includes('--selftest')) { selftest(); return []; }
-  return checkGap(liveInputs());
+  return checkGap({ ...liveInputs(), log: m => console.log(`[check-gap-claims] ${m}`) });
 })();
 
 if (problems.length > 0) {

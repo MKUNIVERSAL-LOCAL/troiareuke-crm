@@ -73,12 +73,14 @@ const outDir = path.resolve(ROOT, outAt >= 0 && argv[outAt + 1] ? argv[outAt + 1
 //      여전히 날짜 이름으로 간다 — 380 사고의 실제 원인이 그것이었다(전체 실행이 날짜 로그로
 //      가고 `gate380.log` 는 `--no-smoke` 실행이 됐다). `npm run gate:light` 가 라벨 없이
 //      부르므로 거절하지는 않고, **어느 파일에 적히는지 눈에 띄게 알린다**.
-if (positional.length === 0) {
-  process.stdout.write(`⚠ 묶음 번호를 주지 않았습니다 — 로그가 .gate/gate${label}.log(날짜 이름)로 갑니다. 기록에는 이 파일 이름을 적으세요(390).\n`);
-}
 fs.mkdirSync(outDir, { recursive: true });
 const logPath = path.join(outDir, `gate${label}.log`);
 const flagPath = path.join(outDir, `gate${label}.flags`);
+// 398(393~396 리뷰 L-1): 이 경고에 `.gate/` 를 **박아 두었다** — `--out` 을 주면 있지도 않은 경로를
+//      알려 준다. 기록에 그대로 옮겨 적는 자리이므로 **실제 로그 자리**를 적는다.
+if (positional.length === 0) {
+  process.stdout.write(`⚠ 묶음 번호를 주지 않았습니다 — 로그가 ${path.relative(ROOT, logPath) || logPath}(날짜 이름)로 갑니다. 기록에는 이 파일 이름을 적으세요(390).\n`);
+}
 fs.writeFileSync(logPath, `# 경량 게이트 ${label} — ${new Date().toISOString()}\n`);
 
 function log(text) {
