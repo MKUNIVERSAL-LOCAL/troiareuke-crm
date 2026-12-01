@@ -731,7 +731,7 @@ export default function Reservations() {
         {/* 이달 취소·노쇼 사유 — 취소가 없으면 줄 자체가 없다 (244, GAP R-10 후속) */}
         {cancelLines.pc.length > 0 && viewMode !== 'list' && (
           <p className="mb-4 px-3 py-2 bg-gray-50 border border-gray-100 rounded-xl text-xs text-gray-600 space-y-0.5" data-testid="cancel-reason-summary">
-            {cancelLines.pc.map(text => <span key={text} className="block">{text}</span>)}
+            {cancelLines.pc.map(line => <span key={line.month} className="block">{line.text}</span>)}
           </p>
         )}
 

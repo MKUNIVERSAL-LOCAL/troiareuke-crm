@@ -148,7 +148,9 @@ test('취소·노쇼에 사유를 남기면 예약 상세와 이달 집계에 �
   await expect(summary).toContainText(`${straddleLabel} 취소 1건 · 노쇼 0건 — 고객 일정 변경 1건`);
   // 424(417~419 리뷰 M-5): 달이 둘이면 **달마다 줄을 나눈다** — 전에는 ` / ` 로 한 줄에 이어 붙여
   //      흔한 경우 275자가 됐다. 그 달의 글이 **자기 줄의 맨 앞**에서 시작하는지로 못 박는다.
-  const straddleSpan = summary.locator(`span`).filter({ hasText: straddleLabel }).first();
+  // 447(427~430 리뷰 L-6): `hasText: '1월'` 은 `11월` 도 맞는다(지금은 한 주가 1월과 11월에 동시에
+  //      걸칠 수 없어 우연히 안전했을 뿐이다) — **줄 머리로** 정확히 고른다.
+  const straddleSpan = summary.locator(`span`).filter({ hasText: new RegExp(`^${straddleLabel} 취소`) }).first();
   await expect(straddleSpan).toHaveText(new RegExp(`^${straddleLabel} 취소`));
   // 430(420~425 리뷰 M-8): 위 단정은 **라벨로 골라** 보므로 두 줄의 순서를 뒤집어도 통과한다 —
   //      424 가 고친 핵심(**보고 있는 달을 먼저**)이 기계 밖이었다. 아래로 못 박는다.

@@ -70,6 +70,54 @@ function openTags(text, tag) {
   return out;
 }
 
+/**
+ * **빈 칸** — 배열만 담은 꾸민 상자가 길이 게이트 없이 그려지는 모양 (447, 427~430 리뷰 L-13)
+ *
+ * 왜: 430 이 예약 요약 줄을 배열로 바꿀 때 `{cancelLines.pc.length > 0 && …}` 게이트가 그 칸을
+ * 지키고 있었는데, 리뷰가 그 게이트를 떼는 변이를 심자 **빈 상자(배경·테두리·여백만 있는 칸)가
+ * 그려지는데도 가드 다섯이 모두 조용**했다. 지점 화면에 이유 없이 뜬 빈 상자는 "뭔가 로딩에
+ * 실패했다" 로 읽힌다 — CLAUDE.md 2절의 장식 UI 와 같은 부류다.
+ *
+ * 보는 것: 여는 태그의 `className` 에 **보이는 꾸밈**(bg-·border·rounded·shadow·여백)이 있고,
+ * 그 안의 자식이 **`X.map(` 하나뿐**인데, 그 자리 위 네 줄 안에 `X.length`(또는 삼항 `?`)가
+ * 없으면 신고한다.
+ * 한계(정직하게): ㉠ 자식이 둘 이상이면 보지 않는다(비어도 다른 글이 남아 상자가 비지 않는다)
+ * ㉡ 게이트를 **더 멀리**(다섯 줄 이상 위) 둔 모양은 놓친다 — 그런 코드는 읽기도 어려우니
+ * 가까이 두는 쪽을 규약으로 삼는다 ㉢ 길이 게이트가 **거짓으로** 늘 참인 경우는 보지 못한다
+ * (430 의 L-5 처럼 죽은 조건은 리뷰가 본다).
+ */
+const DECOR = /className="[^"]*(bg-|border|rounded|shadow|\bp[xy]?-|\bgap-)/;
+export function emptyBoxProblems(files) {
+  const out = [];
+  for (const { file, text } of files) {
+    const lines = blankComments(text).split(/\r?\n/);
+    for (let i = 0; i < lines.length; i += 1) {
+      const m = /^\s*\{\s*([A-Za-z_$][\w$.?]*)\.map\(/.exec(lines[i]);
+      if (!m) continue;
+      const arr = m[1].replace(/\?$/, '');
+      // 여는 태그는 바로 위 줄(또는 그 위)에서 찾는다 — 꾸밈이 없으면 빈 칸이 보이지 않는다
+      const openLine = [lines[i - 1], lines[i - 2]].find(l => l && /<[a-z]/.test(l) && DECOR.test(l));
+      if (!openLine) continue;
+      // 자식이 이것 하나뿐인가 — 다음 줄이 닫는 태그여야 한다
+      const next = (lines[i + 1] || '').trim();
+      if (!/^<\//.test(next)) continue;
+      // 447: **상수 배열**은 빌 수 없다 — 대문자 상수이거나 같은 파일에 리터럴 선언이 있으면 건너뛴다
+      //      (처음 판이 TRIGGERS·KINDS·methods·BUFFER_OPTIONS 다섯 자리에서 거짓 경보를 냈다)
+      if (/^[A-Z][A-Z0-9_]*$/.test(arr)) continue;
+      if (text.includes(`const ${arr} = [`)) continue;
+      // 447: `<select>` 안의 `<option>` 목록은 이 규칙의 대상이 아니다 — 빈 선택칸은 "빈 상자" 가
+      //      아니라 **입력칸 문제**이고 위의 입력 규칙이 본다(StockAdjustModal 에서 거짓 경보 하나).
+      if (/<select\b/.test(openLine)) continue;
+      const near = lines.slice(Math.max(0, i - 4), i).join(' ');
+      const base = arr.split('.').slice(0, -1).join('.') || arr;
+      const gated = new RegExp(`${arr.replace(/[.$]/g, m2 => '\\' + m2)}(\\?)?\\.length|\\?`).test(near)
+        || new RegExp(`${base.replace(/[.$]/g, m2 => '\\' + m2)}(\\?)?\\.length`).test(near);
+      if (gated) continue;
+      out.push({ kind: '빈 칸', file, line: i + 1, src: `${arr}.map(...) 만 담은 꾸민 칸에 길이 게이트가 없다` });
+    }
+  }
+  return out;
+}
 function decorativeProblems(files) {
   const problems = [];
   for (const { file, text } of files) {
@@ -99,6 +147,18 @@ function listFiles(dir) {
 function selftest() {
   const ok = (name, cond) => { if (!cond) { console.error(`[selftest] ${name} 덫 실패`); process.exit(1); } };
   const run = text => decorativeProblems([{ file: 'x.tsx', text }]);
+  const box = text => emptyBoxProblems([{ file: 'x.tsx', text }]);
+
+  // 447(427~430 리뷰 L-13): 배열만 담은 **꾸민 칸**이 길이 게이트 없이 그려지는 모양
+  const gated = '{lines.length > 0 && (\n  <p className="bg-gray-50 border rounded-xl">\n    {lines.map(v => <span key={v.month}>{v.text}</span>)}\n  </p>\n)}';
+  const plain = gated.replace('{lines.length > 0 && (', '{(');
+  ok('길이 게이트가 없으면 잡는다', box(plain).length === 1);
+  ok('길이 게이트가 있으면 조용하다', box(gated).length === 0);
+  ok('꾸밈이 없는 래퍼는 보지 않는다', box(plain.replace('className="bg-gray-50 border rounded-xl"', '')).length === 0);
+  ok('자식이 둘이면 보지 않는다(빈 칸이 아니다)', box(plain.replace('  </p>', '    <span>남는 글</span>\n  </p>')).length === 0);
+  ok('대문자 상수 배열은 빌 수 없다', box(plain.replace(/lines/g, 'TRIGGERS')).length === 0);
+  ok('같은 파일의 리터럴 선언도 상수로 본다', box('const rows = [1, 2];\n' + plain.replace(/lines/g, 'rows')).length === 0);
+  ok('select 안의 option 목록은 대상이 아니다', box('{(\n  <select className="border rounded">\n    {opts.map(o => <option key={o}>{o}</option>)}\n  </select>\n)}').length === 0);
 
   ok('동작 없는 단추를 잡는다', run('<button className="x">저장</button>').length === 1);
   ok('onClick 이 있으면 통과', run('<button onClick={save}>저장</button>').length === 0);
@@ -129,7 +189,7 @@ const files = listFiles(SRC).map(full => ({
   file: path.relative(ROOT, full).replace(/\\/g, '/'),
   text: fs.readFileSync(full, 'utf8'),
 }));
-const found = decorativeProblems(files);
+const found = [...decorativeProblems(files), ...emptyBoxProblems(files)];
 const key = p => `${p.file}:${p.line}`;
 const unexpected = found.filter(p => !ALLOWED.some(a => a.file === p.file && a.line === p.line));
 const stale = ALLOWED.filter(a => !found.some(p => p.file === a.file && p.line === a.line));

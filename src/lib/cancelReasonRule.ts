@@ -203,11 +203,12 @@ export function summaryMonths(anchorMonth: string, visibleMonths: string[]): str
  *
  * `lineFor(month, withTrend)` 는 그 달의 글(없으면 `null`)을 돌려준다.
  */
-export function reasonLines(months: string[], lineFor: (month: string, withTrend: boolean) => string | null): string[] {
-  const out: string[] = [];
+export interface ReasonLine { month: string; text: string }
+export function reasonLines(months: string[], lineFor: (month: string, withTrend: boolean) => string | null): ReasonLine[] {
+  const out: ReasonLine[] = [];
   for (const month of months) {
     const text = lineFor(month, out.length === 0);
-    if (text) out.push(text);
+    if (text) out.push({ month, text });
   }
   return out;
 }
