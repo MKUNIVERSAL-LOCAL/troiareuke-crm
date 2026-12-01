@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { readFileSync } from 'node:fs';
 import { formatPrice, formatWon, formatPhoneInput, matchesSearch, parseISODate, formatDateTime, formatLocalDate, localISODate, formatDate, toManwon, toISODate, previousMonth } from '../src/lib/format';
 import { splitPercent } from '../src/lib/percent';
 import { renameTagInSegments } from '../src/lib/segmentFilterRule';
@@ -3233,4 +3234,53 @@ test('고객 병합 뒤 되짚는 표가 안 남았을 때 할 말 — 제품 �
   expect(chained).toContain('병합을 다시 할 필요는 없습니다');
   expect(describeMergedMapLoss('landed', 0, 3)).toBeNull(); // 남았으면 할 말이 없다
   expect(describeMergedMapLoss('lost', 4, 2)).toContain('제품 판매 4건'); // 판매가 있으면 그 수를 먼저 말한다
+});
+
+// 456(440~447 리뷰 M-4): 439 가 달 순서를 순수 모듈로 꺼내고 447 이 React 키를 글에서 **달**로
+//   바꿨는데, `key={line.text}` 로 되돌려도 **가드 15종·tsc·단위 시험이 전부 통과**했다 — 고친
+//   자리에 못이 하나도 없었다(리뷰가 변이로 확인). 키는 DOM 에 보이지 않아 e2e 로는 잴 수 없으니,
+//   리뷰가 권한 "작은 규칙" 쪽을 골라 **화면 소스를 읽어** 단정한다. 자리가 늘면 이 단정이 먼저 깨진다.
+test('취소 사유 요약 줄의 React 키는 달이다 (456, 리뷰 M-4)', () => {
+  const src = readFileSync('src/pages/Reservations/index.tsx', 'utf8');
+  const maps = [...src.matchAll(/cancelLines\.pc\.map\(([A-Za-z_$][\w$]*)\s*=>([^\r\n]*)/g)];
+  expect(maps.length).toBe(1); // 자리가 둘 이상이면 아래 단정을 그만큼 늘려야 한다
+  const param = maps[0][1];
+  const body = maps[0][2];
+  expect(body).toContain(`key={${param}.month}`);
+  expect(body).not.toContain(`key={${param}.text}`);
+});
+
+// 456(440~447 리뷰 M-11): `cancel-reason.spec.ts` 의 **조건부 단정이 며칠 도는가**(45.3%)를 주석 일곱
+//   곳이 손으로 지키고 있었다 — 아무 기계도 단정하지 않아, 조건을 넓히면 세 파일의 주석이 **동시에**
+//   조용히 낡는다. 그 조건을 그대로 옮겨 2026~2030 전수를 세고 못 박는다. (다시 세는 과정에서 439 의
+//   한 문장이 틀린 것도 찾았다 — 위 스펙의 [456 정정])
+test('취소 사유 스펙의 조건부 단정이 도는 날 수 (456, 리뷰 M-11)', () => {
+  const mondayOf = (d: Date) => {
+    const m = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    m.setDate(m.getDate() - ((m.getDay() + 6) % 7));
+    return m;
+  };
+  const straddlingFor = (now: Date) => {
+    for (let i = 1; i <= 4; i += 1) {
+      const first = new Date(now.getFullYear(), now.getMonth() + i, 1);
+      if (first.getDay() !== 1) return first;
+    }
+    throw new Error('1일이 월요일이 아닌 달을 넉 달 안에서 찾지 못했다');
+  };
+  let days = 0, runs = 0, silent = 0, zeroWeeks = 0, silentZero = 0;
+  for (const t = new Date(2026, 0, 1); t <= new Date(2030, 11, 31); t.setDate(t.getDate() + 1)) {
+    const now = new Date(t.getFullYear(), t.getMonth(), t.getDate());
+    days += 1;
+    const weeksAhead = Math.round((mondayOf(straddlingFor(now)).getTime() - mondayOf(now).getTime()) / (7 * 24 * 60 * 60 * 1000));
+    if (weeksAhead === 0) zeroWeeks += 1;
+    const anchor = new Date(now.getFullYear(), now.getMonth(), now.getDate() + weeksAhead * 7);
+    if (anchor.getMonth() === now.getMonth()) runs += 1;
+    else { silent += 1; if (weeksAhead === 0) silentZero += 1; }
+  }
+  expect(days).toBe(1826); // 2026-01-01~2030-12-31 (2028 윤년 포함)
+  expect(runs).toBe(827); // 주석 일곱 곳이 적어 온 수
+  expect(silent).toBe(999); // 조용한 날 — '그 단정은 절반쯤 잠든다' 의 근거
+  expect(Number((runs / days * 100).toFixed(1))).toBe(45.3);
+  expect(zeroWeeks).toBe(180); // 420 이 찾은 "이동 없이 이미 달 경계" 인 날
+  expect(silentZero).toBe(0); // 456: 그 180일은 **도는 쪽**이다(439 의 "그중" 이 틀렸다)
 });
