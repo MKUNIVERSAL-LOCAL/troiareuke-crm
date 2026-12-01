@@ -1098,6 +1098,31 @@ function selftest() {
         trap('두 시간대의 수가 다르면 잡는다', assetTzProblems([1, 2, 3], [1, 2, 3, 4]).some(p => /UTC 3개 · KST 4개/.test(p)));
         trap('같으면 조용하다', assetTzProblems([1, 2, 3], [1, 2, 3]).length === 0);
         trap('한쪽을 못 돌리면 조용하다', assetTzProblems(null, [1]).length === 0 && assetTzProblems([1], null).length === 0);
+        // 453(440~447 리뷰 M-1): 문단 좁히기를 **LF 와 CRLF 두 꼴**로 돌린다 — 전에는 LF 덫만 있어
+        //      CRLF 사본에서 문단이 문서 전체로 넓어진 것을 아무도 몰랐다.
+        {
+          const doc = ['머리말', '', '첫 문단 404 숫자', '', '둘째 문단 417 숫자', '', '끝'].join('\n');
+          for (const [kind, text] of [['LF', doc], ['CRLF', doc.split('\n').join('\r\n')]]) {
+            const at = text.indexOf('404');
+            const para = paragraphAround(text, at);
+            trap(`${kind}: 그 문단만 돌려준다`, para.includes('404') && !para.includes('417') && !para.includes('머리말'));
+            trap(`${kind}: 문단이 문서 전체가 아니다`, para.length < text.length / 2);
+          }
+          const spaced = ['가 404 나', '   ', '다 417 라'].join('\r\n');
+          trap('공백만 있는 줄도 빈 줄로 본다', !paragraphAround(spaced, spaced.indexOf('404')).includes('417'));
+          trap('빈 줄이 없으면 글 전체다', paragraphAround('한 문단 404 뿐', 4) === '한 문단 404 뿐');
+          // 한 문단은 **여러 줄**이다 — 줄 하나로 좁히면 3-2 의 열거(여러 줄)를 못 본다
+          for (const nl of ['\n', '\r\n']) {
+            const multi = ['머리말', '', '첫 줄 404', '둘째 줄 417 같은 문단', '', '끝'].join(nl);
+            const p = paragraphAround(multi, multi.indexOf('404'));
+            trap('한 문단은 줄바꿈을 넘어 이어진다', p.includes('404') && p.includes('417') && !p.includes('머리말'));
+            // 가리킨 자리가 **둘째 줄**이어도 그 문단의 앞 줄까지 돌려준다(시작을 줄바꿈으로 좁히면 깨진다)
+            const p2 = paragraphAround(multi, multi.indexOf('417'));
+            trap('문단의 앞 줄도 함께 돌려준다', p2.includes('404') && !p2.includes('머리말'));
+          }
+          trap('첫 문단은 글머리부터', paragraphAround(doc, 1).startsWith('머리말'));
+          trap('마지막 문단은 글끝까지', paragraphAround(doc, doc.indexOf('끝')).trim() === '끝');
+        }
         // ㉚(434, 420~425 리뷰 L-9): 머리말의 열린 항목이 묶음 줄의 반영 목록과 겹치면 잡는다
         {
           const rv = ['# 420~425 독립 리뷰 기록 — **반영 427**(HIGH 1·MED 0·LOW 11)', '',
@@ -2426,6 +2451,25 @@ function assetTzProblems(utcRows, kstRows) {
   if (utcRows.length === kstRows.length) return [];
   return [`㉙ 의 창이 시간대에 따라 다르다 — UTC ${utcRows.length}개 · KST ${kstRows.length}개. --since 에 오프셋이 빠졌다(431)`];
 }
+/**
+ * 그 자리가 든 **문단** — 빈 줄 사이의 토막. 빈 줄은 `\n\n` 과 `\r\n\r\n` 둘 다이고, 공백만 있는
+ * 줄도 빈 줄로 본다.
+ *
+ * 453(440~447 리뷰 **M-1**): 전에는 `"\n\n"` 만 찾아서 **CRLF 문서에서는 두 찾기가 모두 -1** 이 되고
+ * 문단이 **문서 전체**로 넓어졌다 — 441 이 넣은 좁히기가 새로 복제한 사본(`core.autocrlf=true`)에서는
+ * 통째로 꺼져 있었다는 뜻이다(실물 771자 · 사본 4,786자). 덫도 LF 로만 만들어 그 차이를 재현하지
+ * 못했다. 이제 덫이 **같은 글을 CRLF 로 한 번 더** 돌린다.
+ */
+export function paragraphAround(text, index) {
+  const s = String(text);
+  const blank = /\r?\n[ \t]*\r?\n/g;
+  const last = [...s.slice(0, index).matchAll(blank)].pop();
+  const from = last ? last.index + last[0].length : 0;
+  const next = /\r?\n[ \t]*\r?\n/.exec(s.slice(index));
+  const to = next ? index + next.index : s.length;
+  return s.slice(from, to);
+}
+
 function assetSourceProblems(rel, text, gitLog) {
   const out = [];
   // 437(리뷰 M-3): **날짜까지** 요구한다 — 시각만 적힌 옛 꼴은 날짜를 추측하지 않고 신고한다.
@@ -2449,9 +2493,7 @@ function assetSourceProblems(rel, text, gitLog) {
   // 441(427~430 리뷰 L-8): "**그 문단에** 적혀 있지 않다" 고 말하면서 **문서 전체**를 보고 있었다 —
   //      404·417 처럼 다른 자리에도 나오는 번호는 그 문단에 없어도 통과했다. 문단으로 좁힌다
   //      (그 문장이 있는 문단 = 빈 줄 사이의 토막. 3-2 의 열거는 한 문단 안에 있다).
-  const paraFrom = text.lastIndexOf("\n\n", m.index);
-  const paraTo = text.indexOf("\n\n", m.index);
-  const para = text.slice(paraFrom < 0 ? 0 : paraFrom + 2, paraTo < 0 ? text.length : paraTo);
+  const para = paragraphAround(text, m.index);
   out.print += ` · 문단 ${para.length}자`;
   if (rows.length !== said) {
     out.push(`${rel}: 자산 빌드 뒤 앱 소스를 고친 커밋이 **${rows.length}개**인데 **${said}개**라고 적혀 있다 — 오너가 게시 여부를 고르는 수다(429)`);
