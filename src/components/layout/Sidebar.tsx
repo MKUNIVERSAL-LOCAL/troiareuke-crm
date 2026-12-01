@@ -50,7 +50,6 @@ export default function Sidebar() {
 
   // 올림 기준 — 가입 당일 "14일"로 표시 (내림이면 13일로 보이는 off-by-one)
   const daysUntil = (iso: string) => { const d = Math.ceil((parseISO(iso).getTime() - Date.now()) / 86400000); return Number.isFinite(d) ? d : null; }; // 깨진 날짜면 "NaN일" 대신 숨김 (6차 UX 감사 2026-11-20)
-  const trialDaysLeft = user?.trialEndsAt ? daysUntil(user.trialEndsAt) : null;
 
   // 어드민이 설정한 사용기간(serviceEndsAt) — NAS 서버 응답에 실려 오는 필드로,
   // 코어(AuthContext) 타입에는 없어 런타임 값으로만 읽는다. 만료 14일 전부터 안내.
@@ -117,15 +116,9 @@ export default function Sidebar() {
             <p className="text-xs text-amber-700 mt-1">연장은 본사에 문의해주세요</p>
           </div>
         )}
-        {user?.plan === 'trial' && trialDaysLeft !== null && trialDaysLeft >= 0 && (
-          <div className="bg-gradient-to-br from-blue-50 to-indigo-50 border border-blue-100 rounded-xl px-4 py-3">
-            <p className="text-xs font-bold text-blue-700">무료 체험 중</p>
-            <p className="text-xs text-blue-700 mt-0.5">남은 기간: {trialDaysLeft}일</p>
-            <div className="mt-2 bg-blue-200 rounded-full h-1">
-              <div className="bg-blue-500 rounded-full h-1" style={{ width: `${Math.max(5, ((14 - trialDaysLeft) / 14) * 100)}%` }} />
-            </div>
-          </div>
-        )}
+        {/* 451(오너 지시 12-01): "무료 체험 중 · 남은 기간 N일" 배너를 뗐다 — 사용 기간은
+            **본사 어드민이 계정별로** 정한다(사용자 관리 > 사용기간 설정, 무제한 가능).
+            체험 문구는 쓰지 않는다. */}
         <div className="bg-gray-50 rounded-xl px-4 py-3">
           <p className="text-xs font-bold text-gray-700 truncate">{shopName || '매장 이름 미설정'}</p>
           <p className="text-xs text-gray-400 mt-0.5 truncate">{user?.shopType || '에스테틱'}</p>

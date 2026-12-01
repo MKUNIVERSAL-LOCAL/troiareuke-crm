@@ -84,7 +84,7 @@ export default function Login() {
           </div>
         </div>
         <div className="relative">
-          <p className="text-blue-300 text-xs">14일 무료 체험 · 신용카드 불필요</p>
+          <p className="text-blue-300 text-xs">매장 운영에 필요한 기록을 한곳에서</p>
         </div>
       </div>
 
