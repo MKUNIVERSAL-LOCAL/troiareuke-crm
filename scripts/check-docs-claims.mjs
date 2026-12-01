@@ -1855,7 +1855,11 @@ problems.push(...releaseStepProblems());
   }
   // 370(리뷰 L-3): 새로 적는 재검증 차수가 직전+1 인가
   const rn = recheckNumbers(read(ROADMAP));
-  console.log(`[check-docs-claims] ⑳-2 재검증 줄 ${rn.length}개 · 가장 새 차수 ${rn.length > 0 ? Math.max(...rn) : "(없음)"}(오름 블록 + 내림 블록)`);
+  // 443(427~430 리뷰 M-4): **어떤 꼴로 셌는지를 함께 찍는다.** 429 가 "재검증 줄 151개" 를 손으로
+  //      적었는데 내가 다섯 꼴로 다시 세니 그 커밋에서 25·361·419·425·426 이 나왔고 **151 은
+  //      어느 꼴에도 없었다** — 수만 적으면 다음 사람이 감사할 수 없다. 그래서 기록에 옮길 수는
+  //      이 로그의 수이고, 그 수가 어떤 꼴인지도 이 줄이 말한다.
+  console.log(`[check-docs-claims] ⑳-2 재검증 줄 ${rn.length}개 · 가장 새 차수 ${rn.length > 0 ? Math.max(...rn) : "(없음)"}(오름 블록 + 내림 블록 · 꼴: 줄머리 "- YYYY-MM-DD HH:MM N차 재검증(" 의 N 이 세 자리 이상)`);
   for (const p of recheckSequenceProblems(rn)) problems.push(`${ROADMAP}: ${p}`);
 }
 
