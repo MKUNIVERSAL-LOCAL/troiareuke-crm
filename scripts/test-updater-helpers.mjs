@@ -125,6 +125,10 @@ await test('폴더형: zip → 임시 폴더 → 설치 폴더 복사 (갱신·�
   assert(r.status === 0, `zip 생성 실패: ${r.stderr}`);
   const expectExe = sha(path.join(newDir, 'app.exe'));
   const expectAsar = sha(path.join(newDir, 'resources', 'app.asar'));
+  // 454: 이 실행 **전에** 이미 있던 임시 폴더를 적어 둔다 — 아래 '잔류' 단정이 다른 실행(중단된
+  //      실행 포함)이 남긴 폴더를 보고 빨개지던 자리다(12-01 에 겪었다: 240초에 끊긴 실행이 남긴
+  //      폴더 하나 때문에 멀쩡한 코드가 두 칸 FAIL 로 나왔다).
+  const stagingBefore = new Set(fs.readdirSync(os.tmpdir()).filter(n => n.startsWith('troiareuke-staging-')));
   const { helperPath } = runHelper('folder', { AppProcessId: fakeApp(1), Zip: zip, TargetDir: targetDir, ExeName: 'app.exe', LogPath: log, Relaunch: 0, MaxAttempts: 5 });
   assert(sha(path.join(targetDir, 'app.exe')) === expectExe, 'exe 미갱신');
   assert(sha(path.join(targetDir, 'resources', 'app.asar')) === expectAsar, 'resources 미갱신 (무결성 해시 깨짐 경로)');
@@ -133,8 +137,8 @@ await test('폴더형: zip → 임시 폴더 → 설치 폴더 복사 (갱신·�
   assert(!fs.existsSync(zip), 'zip 미정리');
   assert(!fs.existsSync(helperPath), '헬퍼 자기 삭제 실패');
   assert(/applied after 1 attempt/.test(fs.readFileSync(log, 'utf8')), '로그 이상');
-  const leftovers = fs.readdirSync(os.tmpdir()).filter(n => n.startsWith('troiareuke-staging-'));
-  assert(leftovers.length === 0, `임시 폴더 잔류: ${leftovers.join(', ')}`);
+  const leftovers = fs.readdirSync(os.tmpdir()).filter(n => n.startsWith('troiareuke-staging-') && !stagingBefore.has(n));
+  assert(leftovers.length === 0, `이 실행이 남긴 임시 폴더: ${leftovers.join(', ')}`);
 });
 
 await test('폴더형: zip 루트에 exe가 없으면 설치 폴더를 건드리지 않고 FAILED', async () => {

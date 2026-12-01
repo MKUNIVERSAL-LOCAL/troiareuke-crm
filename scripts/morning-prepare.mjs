@@ -21,6 +21,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { stampVerdict } from './stamp-build-source.mjs';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -42,6 +43,12 @@ export function chainProblems(steps) {
   return out;
 }
 
+/**
+ * 454: 지문 대조를 **빌드 도장**으로 바꿨다 — `dist/` 는 `npm run build`(웹 타깃, `assets/…`)와
+ * `electron:build:release`(일렉트론 타깃, `./…`)가 **서로 다른 묶음 이름**을 만든다. 게이트가 빌드를
+ * 한 번 돌리면 멀쩡한 자산도 "다시 빌드" 로 보였다(453 뒤에 실제로 그랬다). 아래 두 함수는 도장이
+ * 없는 옛 자산을 위해 남겨 두고, 판정은 `stampVerdict()` 가 한다.
+ */
 /** `dist/index.html` 이 가리키는 묶음 파일 이름 — 빌드마다 내용에 따라 바뀌는 지문이다 */
 export function entryName(html) {
   const m = /assets\/index-[A-Za-z0-9_-]+\.js/.exec(String(html ?? ''));
@@ -70,6 +77,7 @@ export function fingerprintProblems(distEntry, asarEntry) {
  */
 export function morningPlan(f) {
   const r = [];
+  const unknowns = f.unknowns ?? [];
   if (f.envLocal) {
     r.push('`.env.local` 이 있다 — 이대로 빌드하면 서버 연결이 빠진 오염 exe 가 나간다(v1.0.34 실사고)');
     return { status: 'hold', reasons: r, ownerLine: null, mine: '.env.local 을 지우고 다시 빌드한다' };
@@ -92,7 +100,14 @@ export function morningPlan(f) {
   }
   if (f.liveVersion === null) {
     r.push('라이브 채널을 읽지 못했다 — 지점이 지금 무엇을 받는지 확인하지 못했다');
+    r.push(...unknowns);
     return { status: 'unknown', reasons: r, ownerLine: PUBLISH_LINE, mine: '채널을 다시 확인한다(NAS 가 깨어 있는지)' };
+  }
+  // 454: **모르는 것**(자산 출처를 말해 줄 도장이 없다)은 막지도, 됐다고도 하지 않는다
+  if (unknowns.length > 0 && f.liveVersion !== f.codeVersion) {
+    r.push(...unknowns);
+    r.push(`지점은 ${f.liveVersion} 를 받고 있고 검증이 끝난 ${f.codeVersion} 가 올라갈 차례다 — 다만 위의 것은 기계가 확인하지 못했다`);
+    return { status: 'unknown', reasons: r, ownerLine: PUBLISH_LINE, mine: null };
   }
   if (f.liveVersion === f.codeVersion) {
     r.push(`라이브 채널도 ${f.liveVersion} 다 — 지점은 이미 오늘 것을 받고 있다`);
@@ -181,6 +196,16 @@ async function main() {
   ];
   const distEntry = entryName(fs.existsSync(path.join(ROOT, 'dist', 'index.html')) ? fs.readFileSync(path.join(ROOT, 'dist', 'index.html'), 'utf8') : null);
   const asarEntry = entryName(asarRead(asarPath, 'dist/index.html'));
+  // 454: 자산이 어느 커밋에서 나왔는지는 **도장**이 말한다(시각·웹타깃 지문에 속지 않는다)
+  const stampPath = path.join(ROOT, 'release', 'build-stamp.json');
+  let stamp = null;
+  try { stamp = JSON.parse(fs.readFileSync(stampPath, 'utf8')); } catch { stamp = null; }
+  const head = git(['rev-parse', 'HEAD']);
+  const changed = stamp?.commit
+    ? git(['diff', '--name-only', `${stamp.commit}..HEAD`, '--', 'src', 'electron', 'server']).split('\n').filter(Boolean)
+    : [];
+  const verdict = stampVerdict({ stamp, head, changed, dirty: git(['status', '--porcelain', '--', 'src', 'electron', 'server']).length > 0 });
+  const unknowns = verdict.ok || !verdict.unknown ? [] : [verdict.why];
   const facts = {
     branch: git(['rev-parse', '--abbrev-ref', 'HEAD']),
     dirty: git(['status', '--porcelain', '--', 'src', 'electron', 'server', 'package.json']).length > 0,
@@ -188,7 +213,8 @@ async function main() {
     codeVersion: jsonVersion('package.json'),
     stagedVersion: jsonVersion(path.join('release', 'portable-update', 'latest.json')),
     liveVersion: noNet ? null : await liveVersion(),
-    chain: [...chainProblems(steps), ...fingerprintProblems(distEntry, asarEntry), ...chainProblems(tail)],
+    chain: [...(verdict.ok || verdict.unknown ? [] : [verdict.why]), ...chainProblems(tail)],
+    unknowns,
   };
   const plan = morningPlan(facts);
 
@@ -197,6 +223,7 @@ async function main() {
   console.log(`  버전 — 코드 ${facts.codeVersion} · 게시 대기 자산 ${facts.stagedVersion ?? '없음'} · 라이브 ${facts.liveVersion ?? (noNet ? '건너뜀' : '확인 못 함')}`);
   for (const s of [...steps, ...tail]) console.log(`  시각 — ${s.name}: ${STAMP(s.mtime)}`);
   console.log(`  지문 — dist ${distEntry ?? '없음'} · exe 안 ${asarEntry ?? '없음'}`);
+  console.log(`  도장 — ${verdict.why}`);
   console.log(`\n  판정: ${plan.status}`);
   for (const line of plan.reasons) console.log(`   - ${line}`);
   if (plan.mine) console.log(`\n  내가 할 일: ${plan.mine}`);
@@ -218,6 +245,11 @@ function selftest() {
   ok('낼 것이 있으면 게시 한 줄을 준다', (() => { const p = morningPlan(base); return p.status === 'publish' && p.ownerLine === PUBLISH_LINE && p.mine === null; })());
   ok('라이브가 같으면 낼 것이 없다', (() => { const p = morningPlan({ ...base, liveVersion: '1.0.65' }); return p.status === 'done' && p.ownerLine === null; })());
   ok('채널을 못 읽으면 unknown — 성공으로 적지 않는다', (() => { const p = morningPlan({ ...base, liveVersion: null }); return p.status === 'unknown' && /읽지 못했다/.test(p.reasons.join('')); })());
+  // 454: 도장이 없어 **모르는** 것은 막지도 않고 됐다고도 하지 않는다
+  ok('모르는 것이 있으면 unknown 이지만 한 줄은 준다', (() => { const p = morningPlan({ ...base, unknowns: ['도장이 없다'] }); return p.status === 'unknown' && p.ownerLine === PUBLISH_LINE && p.reasons.includes('도장이 없다'); })());
+  ok('모름은 확실한 어긋남보다 약하다', morningPlan({ ...base, unknowns: ['도장이 없다'], chain: ['자산이 다르다'] }).status === 'rebuild');
+  ok('이미 같은 버전이면 모름이 있어도 done', morningPlan({ ...base, liveVersion: '1.0.65', unknowns: ['도장이 없다'] }).status === 'done');
+  ok('채널도 못 읽고 모름도 있으면 둘 다 적는다', (() => { const p = morningPlan({ ...base, liveVersion: null, unknowns: ['도장이 없다'] }); return p.reasons.length === 2; })());
   ok('.env.local 이 있으면 멈춘다', (() => { const p = morningPlan({ ...base, envLocal: true }); return p.status === 'hold' && p.ownerLine === null; })());
   ok('오염이 브랜치보다 먼저 걸린다', morningPlan({ ...base, envLocal: true, branch: 'wip' }).reasons.join('').includes('.env.local'));
   ok('main 이 아니면 멈춘다', morningPlan({ ...base, branch: 'wip' }).status === 'hold');
