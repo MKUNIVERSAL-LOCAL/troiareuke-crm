@@ -79,28 +79,47 @@ function openTags(text, tag) {
  * 실패했다" 로 읽힌다 — CLAUDE.md 2절의 장식 UI 와 같은 부류다.
  *
  * 보는 것: 여는 태그의 `className` 에 **보이는 꾸밈**(bg-·border·rounded·shadow·여백)이 있고,
- * 그 안의 자식이 **`X.map(` 하나뿐**인데, 그 자리 위 네 줄 안에 `X.length`(또는 삼항 `?`)가
- * 없으면 신고한다.
+ * 그 안의 자식이 **`X.map(` 하나뿐**인데, 그 자리 위 **네 줄**(`GATE_WINDOW`) 안에
+ * `X.length`·`X?.length`·`X.size`(또는 부모 객체의 같은 것)가 없으면 신고한다.
+ *
+ * 455(440~447 리뷰 **M-3**): 전에는 게이트 판정에 `|\?` 가 붙어 있어서 **그 네 줄 안의 물음표
+ * 아무것이나**(삼항·옵셔널 체이닝) 규칙을 껐다. 리뷰가 변이 12종을 심어 보니 **셋이 조용**했고 셋 다
+ * "규칙이 더 적게 보게" 만드는 방향이었다. 지금은 길이·크기만 게이트로 인정하고, 대신 **비어도 글자가
+ * 남는 모양**을 따로 통과시킨다 — `.join(…)` 으로 글자를 만드는 자리와 `|| '대체값'` 이 붙은 자리다
+ * (실물에서 그 둘을 쓰는 표 칸 하나가 새 판정에 걸려, 규칙이 아니라 **모양**으로 걸러냈다).
  * 한계(정직하게): ㉠ 자식이 둘 이상이면 보지 않는다(비어도 다른 글이 남아 상자가 비지 않는다)
- * ㉡ 게이트를 **더 멀리**(다섯 줄 이상 위) 둔 모양은 놓친다 — 그런 코드는 읽기도 어려우니
- * 가까이 두는 쪽을 규약으로 삼는다 ㉢ 길이 게이트가 **거짓으로** 늘 참인 경우는 보지 못한다
+ * ㉡ 게이트를 **더 멀리**(`GATE_WINDOW` 밖) 둔 모양은 놓친다 — 그런 코드는 읽기도 어려우니
+ * 가까이 두는 쪽을 규약으로 삼는다. **그 창 크기는 덫이 지킨다**(네 줄 위는 통과, 다섯 줄 위는 신고 —
+ * 창을 넓히는 변이가 조용하던 자리다, M-3) ㉢ 길이 게이트가 **거짓으로** 늘 참인 경우는 보지 못한다
  * (430 의 L-5 처럼 죽은 조건은 리뷰가 본다).
  */
 const DECOR = /className="[^"]*(bg-|border|rounded|shadow|\bp[xy]?-|\bgap-)/;
-export function emptyBoxProblems(files) {
+/** 길이 게이트를 찾는 창(줄 수) — 덫이 이 값을 지킨다(455) */
+export const GATE_WINDOW = 4;
+/** 비어도 **글자가 남는** 모양: `.join(…)` 으로 글을 만들거나 `|| '대체값'` 이 붙은 자리 */
+export function keepsTextWhenEmpty(line) {
+  return /\.join\(/.test(line) || /\|\|\s*['"`]/.test(line);
+}
+export function emptyBoxProblems(files, stats) {
   const out = [];
   for (const { file, text } of files) {
     const lines = blankComments(text).split(/\r?\n/);
     for (let i = 0; i < lines.length; i += 1) {
       const m = /^\s*\{\s*([A-Za-z_$][\w$.?]*)\.map\(/.exec(lines[i]);
       if (!m) continue;
+      if (stats) stats.mapLines += 1;
       const arr = m[1].replace(/\?$/, '');
       // 여는 태그는 바로 위 줄(또는 그 위)에서 찾는다 — 꾸밈이 없으면 빈 칸이 보이지 않는다
       const openLine = [lines[i - 1], lines[i - 2]].find(l => l && /<[a-z]/.test(l) && DECOR.test(l));
       if (!openLine) continue;
+      if (stats) stats.decorated += 1;
       // 자식이 이것 하나뿐인가 — 다음 줄이 닫는 태그여야 한다
       const next = (lines[i + 1] || '').trim();
       if (!/^<\//.test(next)) continue;
+      if (stats) stats.soleChild += 1;
+      // 455(리뷰 M-3): 비어도 **글자가 남는** 모양은 빈 상자가 아니다 — 표 칸의
+      //   `{xs.map(…).join(' · ') || '—'}` 가 그렇다(실물 한 자리).
+      if (keepsTextWhenEmpty(lines[i])) continue;
       // 447: **상수 배열**은 빌 수 없다 — 대문자 상수이거나 같은 파일에 리터럴 선언이 있으면 건너뛴다
       //      (처음 판이 TRIGGERS·KINDS·methods·BUFFER_OPTIONS 다섯 자리에서 거짓 경보를 냈다)
       if (/^[A-Z][A-Z0-9_]*$/.test(arr)) continue;
@@ -108,11 +127,15 @@ export function emptyBoxProblems(files) {
       // 447: `<select>` 안의 `<option>` 목록은 이 규칙의 대상이 아니다 — 빈 선택칸은 "빈 상자" 가
       //      아니라 **입력칸 문제**이고 위의 입력 규칙이 본다(StockAdjustModal 에서 거짓 경보 하나).
       if (/<select\b/.test(openLine)) continue;
-      const near = lines.slice(Math.max(0, i - 4), i).join(' ');
+      if (stats) stats.inspected += 1;
+      const near = lines.slice(Math.max(0, i - GATE_WINDOW), i).join(' ');
       const base = arr.split('.').slice(0, -1).join('.') || arr;
-      const gated = new RegExp(`${arr.replace(/[.$]/g, m2 => '\\' + m2)}(\\?)?\\.length|\\?`).test(near)
-        || new RegExp(`${base.replace(/[.$]/g, m2 => '\\' + m2)}(\\?)?\\.length`).test(near);
+      // 455(리뷰 M-3): 길이·크기만 게이트로 본다 — 전에는 `|\\?` 가 붙어 창 안의 물음표 아무것이나 껐다
+      const esc = s => s.replace(/[.$]/g, m2 => '\\' + m2);
+      const gated = new RegExp(`${esc(arr)}(\\?)?\\.(length|size)`).test(near)
+        || new RegExp(`${esc(base)}(\\?)?\\.(length|size)`).test(near);
       if (gated) continue;
+      if (stats) stats.reported += 1;
       out.push({ kind: '빈 칸', file, line: i + 1, src: `${arr}.map(...) 만 담은 꾸민 칸에 길이 게이트가 없다` });
     }
   }
@@ -145,7 +168,10 @@ function listFiles(dir) {
 }
 
 function selftest() {
-  const ok = (name, cond) => { if (!cond) { console.error(`[selftest] ${name} 덫 실패`); process.exit(1); } };
+  // 455(리뷰 M-3): 전에는 로그가 **이름 목록**뿐이라 빈 칸 덫이 몇 개인지, 늘었는지 줄었는지
+  //   아무도 몰랐다. 다른 가드처럼 **세어서 찍는다**.
+  let traps = 0;
+  const ok = (name, cond) => { traps += 1; if (!cond) { console.error(`[selftest] ${name} 덫 실패`); process.exit(1); } };
   const run = text => decorativeProblems([{ file: 'x.tsx', text }]);
   const box = text => emptyBoxProblems([{ file: 'x.tsx', text }]);
 
@@ -159,6 +185,40 @@ function selftest() {
   ok('대문자 상수 배열은 빌 수 없다', box(plain.replace(/lines/g, 'TRIGGERS')).length === 0);
   ok('같은 파일의 리터럴 선언도 상수로 본다', box('const rows = [1, 2];\n' + plain.replace(/lines/g, 'rows')).length === 0);
   ok('select 안의 option 목록은 대상이 아니다', box('{(\n  <select className="border rounded">\n    {opts.map(o => <option key={o}>{o}</option>)}\n  </select>\n)}').length === 0);
+
+  // ── 455(440~447 리뷰 M-3): 리뷰가 심어 **조용했던** 셋을 덫으로 박는다 ──────────────
+  // ㉠ 물음표 하나로 규칙이 꺼지던 것 — 이제 길이·크기만 게이트다
+  ok('창 안의 삼항은 게이트가 아니다', box(plain.replace('{(', '{flag ? 1 : 2}\n{(')).length === 1);
+  ok('옵셔널 체이닝도 게이트가 아니다', box(plain.replace('{(', '{obj?.name}\n{(')).length === 1);
+  ok('길이 게이트는 여전히 통과', box(gated).length === 0);
+  ok('?.length 도 게이트로 본다', box(gated.replace('lines.length', 'lines?.length')).length === 0);
+  ok('.size 도 게이트로 본다', box(gated.replace('lines.length > 0', 'lines.size > 0')).length === 0);
+  // ㉡ 창 크기 — 네 줄 위는 보고, 다섯 줄 위는 못 본다(창을 넓히는 변이가 조용하던 자리)
+  const far = n => {
+    const pad = Array.from({ length: n }, () => '{/* 빈 줄 */}').join('\n');
+    return '{lines.length > 0 && (' + '\n' + pad + '\n' + plain.replace('{(', '').replace(/\)\}$/, '') + '\n)}';
+  };
+  ok('게이트가 창 안(세 줄 위)이면 조용하다', box(far(1)).length === 0);
+  ok('게이트가 창 밖(다섯 줄 위)이면 신고한다', box(far(4)).length === 1);
+  ok('창 크기는 네 줄로 박혀 있다', GATE_WINDOW === 4);
+  // ㉢ 여는 태그를 **두 줄 위**에서도 찾는다(부모 갈래를 지우는 변이가 조용하던 자리)
+  ok('꾸민 여는 태그가 두 줄 위에 있어도 본다', box('{(\n  <p className="bg-gray-50 border rounded-xl">\n    {/* 설명 */}\n    {lines.map(v => <span>{v.text}</span>)}\n  </p>\n)}').length === 1);
+  // ㉣ 비어도 글자가 남는 모양은 빈 상자가 아니다(실물 표 칸 하나)
+  ok('join 으로 글을 만드는 자리는 대상이 아니다', keepsTextWhenEmpty("{xs.map(c => L[c]).join(' · ')}") === true);
+  ok('|| 대체값이 있으면 대상이 아니다', keepsTextWhenEmpty("{xs.map(c => c).join(' · ') || '—'}") === true);
+  ok('그냥 map 만 있으면 대상이다', keepsTextWhenEmpty('{xs.map(v => <span>{v}</span>)}') === false);
+  ok('실물 모양(join + 대체값)을 통과시킨다', box('{(\n  <td className="px-4 py-2.5 text-xs">\n    {b.collections.map(c => L[c] || c).join(" · ") || "—"}\n  </td>\n)}').length === 0);
+  // ㉤ 계수를 정말 센다(로그가 "아무것도 보지 않았다" 를 숨기지 못하게)
+  ok('계수를 센다', (() => {
+    const s = { mapLines: 0, decorated: 0, soleChild: 0, inspected: 0, reported: 0 };
+    emptyBoxProblems([{ file: 'x.tsx', text: plain }], s);
+    return s.mapLines === 1 && s.decorated === 1 && s.soleChild === 1 && s.inspected === 1 && s.reported === 1;
+  })());
+  ok('게이트가 있으면 신고 계수는 0', (() => {
+    const s = { mapLines: 0, decorated: 0, soleChild: 0, inspected: 0, reported: 0 };
+    emptyBoxProblems([{ file: 'x.tsx', text: gated }], s);
+    return s.inspected === 1 && s.reported === 0;
+  })());
 
   ok('동작 없는 단추를 잡는다', run('<button className="x">저장</button>').length === 1);
   ok('onClick 이 있으면 통과', run('<button onClick={save}>저장</button>').length === 0);
@@ -180,7 +240,7 @@ function selftest() {
   ok('select·textarea 도 본다', run('<select value={v} />\n<textarea value={v} />').length === 2);
   ok('select·textarea 에 onChange 가 있으면 통과', run('<select value={v} onChange={x} />\n<textarea value={v} onChange={x} />').length === 0);
 
-  console.log('[check-decorative] selftest OK — 덫(동작 없는 단추·onClick·화살표 함수·submit·spread·주석 속 단추·입력칸 onChange 2종·읽기 전용·주석 속 입력칸·다른 이름·정규식 뒤 주석·아포스트로피 뒤 주석·URL·속성 속 중괄호·select/textarea 2종) 통과');
+  console.log(`[check-decorative] selftest OK — 덫 ${traps}종 통과(**이 수는 세어서 찍는다**): 단추·입력칸 계열(onClick·화살표 함수·submit·spread·주석 속 요소·읽기 전용·정규식/아포스트로피 뒤 주석·URL·속성 속 중괄호·select/textarea) + **빈 칸 계열**(길이 게이트·꾸밈 없는 래퍼·자식 둘·상수 배열·리터럴 선언·option 목록·삼항·옵셔널 체이닝·?.length·.size·창 안/밖·창 크기·두 줄 위 여는 태그·join·대체값·실물 모양·계수 2종)`);
 }
 
 if (process.argv.includes('--selftest')) { selftest(); process.exit(0); }
@@ -189,7 +249,9 @@ const files = listFiles(SRC).map(full => ({
   file: path.relative(ROOT, full).replace(/\\/g, '/'),
   text: fs.readFileSync(full, 'utf8'),
 }));
-const found = [...decorativeProblems(files), ...emptyBoxProblems(files)];
+// 455(리뷰 M-3): **몇 자리를 보았는지** 찍는다 — 전에는 신고 0 과 "아무것도 보지 않았다" 가 구분되지 않았다
+const boxStats = { mapLines: 0, decorated: 0, soleChild: 0, inspected: 0, reported: 0 };
+const found = [...decorativeProblems(files), ...emptyBoxProblems(files, boxStats)];
 const key = p => `${p.file}:${p.line}`;
 const unexpected = found.filter(p => !ALLOWED.some(a => a.file === p.file && a.line === p.line));
 const stale = ALLOWED.filter(a => !found.some(p => p.file === a.file && p.line === a.line));
@@ -213,4 +275,5 @@ const counts = files.reduce((acc, f) => {
   acc.t += openTags(code, 'textarea').length;
   return acc;
 }, { b: 0, i: 0, s: 0, t: 0 });
+console.log(`[check-decorative] 빈 칸 규칙이 본 자리 — map 줄 ${boxStats.mapLines}개 → 꾸민 칸 ${boxStats.decorated}개 → 자식 하나 ${boxStats.soleChild}개 → 들여다본 자리 ${boxStats.inspected}개 → 신고 ${boxStats.reported}개(창 ${GATE_WINDOW}줄)`);
 console.log(`[check-decorative] OK — 단추 ${counts.b}개·입력칸 ${counts.i}개·선택 ${counts.s}개·여러줄 ${counts.t}개 전부 동작이 붙어 있다(사유를 적어 둔 자리 ${ALLOWED.length}개)`);
