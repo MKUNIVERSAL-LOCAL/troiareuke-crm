@@ -24,7 +24,13 @@ import { fileURLToPath } from 'url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIRS = ['release', 'release-admin'];
 
-/** 설치본 파일 이름에서 버전을 읽는다 — 버전이 없는 이름(포터블 등)은 null */
+/**
+ * 설치본 파일 이름에서 버전을 읽는다 — 버전이 없는 이름(포터블 등)은 null.
+ *
+ * 459(440~447 리뷰 **L-2**): 정규식의 **앵커**(`^…$`)에 덫이 없었다 — 앵커를 떼도 덫 일곱이
+ * 전부 통과했다(즉 "이름 앞뒤에 뭐가 붙어도 지운다" 로 바뀌어도 조용했다). 아래 덫에
+ * `복사본-TroiareukeCRM-Setup-1.0.63.exe`·`TroiareukeCRM-Setup-1.0.63.exe.bak2` 를 넣었다.
+ */
 export function setupVersionOf(name) {
   const m = /^TroiareukeCRM-Setup-(\d+\.\d+\.\d+)\.exe(\.blockmap)?$/.exec(name);
   return m ? m[1] : null;
@@ -52,7 +58,11 @@ export function pruneDir(dir, current, { dry = false, log = () => {} } = {}) {
   const names = fs.readdirSync(dir).filter(n => fs.statSync(path.join(dir, n)).isFile());
   for (const n of pruneList(names, current)) {
     const p = path.join(dir, n);
-    // 경로 안전 — 그 폴더 밖이면 멈춘다(실수로 다른 폴더를 지우지 않게)
+    // 경로 안전 — 그 폴더 밖이면 멈춘다(실수로 다른 폴더를 지우지 않게).
+    // 459(리뷰 **L-3**): 이 `throw` 는 **지금 구조에서는 도달 불가**다 — 이름은 `readdirSync` 가
+    //   준 한 토막이라 `path.join` 이 폴더를 벗어나게 만들 수 없다. 그래도 남긴다: 나중에 누군가
+    //   `pruneList` 에 하위 경로를 넘기게 바꾸면 **그때 이 줄이 막는다**(방어적 깊이). 덫으로는
+    //   재현할 수 없으므로 덫을 만들지 않고 **도달 불가라는 사실을 여기 적는다**(헛도는 덫 금지).
     if (!p.startsWith(dir + path.sep)) throw new Error(`경로가 ${dir} 를 벗어났다: ${p}`);
     out.bytes += fs.statSync(p).size;
     if (!dry) fs.rmSync(p);
@@ -84,6 +94,10 @@ function selftest() {
   ok('포터블 exe 는 건드리지 않는다', pruneList(['트로이아르케 CRM.exe', '트로이아르케 CRM 어드민.exe'], '1.0.64').length === 0);
   ok('매니페스트는 건드리지 않는다', pruneList(['latest.yml', 'builder-debug.yml', 'mobile-latest.json'], '1.0.64').length === 0);
   ok('비슷한 이름에 속지 않는다', pruneList(['TroiareukeCRM-Setup-1.0.64.exe.bak', 'TroiareukeCRM-Setup.exe', 'Setup-1.0.63.exe'], '1.0.64').length === 0);
+  // 459(리뷰 L-2): **앵커**를 지키는 덫 — 앞이나 뒤에 뭐가 붙은 이름은 설치본이 아니다
+  ok('이름 앞에 뭐가 붙으면 고르지 않는다', pruneList(['복사본-TroiareukeCRM-Setup-1.0.63.exe'], '1.0.64').length === 0);
+  ok('이름 뒤에 뭐가 붙으면 고르지 않는다', pruneList(['TroiareukeCRM-Setup-1.0.63.exe.bak2', 'TroiareukeCRM-Setup-1.0.63.exe.blockmap.old'], '1.0.64').length === 0);
+  ok('버전 자리에 네 토막은 고르지 않는다', pruneList(['TroiareukeCRM-Setup-1.0.63.1.exe'], '1.0.64').length === 0);
   ok('버전을 읽는다', setupVersionOf('TroiareukeCRM-Setup-1.0.59.exe') === '1.0.59' && setupVersionOf('트로이아르케 CRM.exe') === null);
   ok('여럿이면 여럿을 고른다', pruneList(['TroiareukeCRM-Setup-1.0.62.exe', 'TroiareukeCRM-Setup-1.0.63.exe', 'TroiareukeCRM-Setup-1.0.64.exe'], '1.0.64').length === 2);
 

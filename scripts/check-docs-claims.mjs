@@ -86,6 +86,12 @@ const HASH_FROM = 243;
 // 커밋 시각을 아예 포함하지 않았다). 그 셋을 실측으로 고치고 몫을 2로 줄였다. 실측 분포는
 // -4~+5분이고 -1(34줄)·-2(13줄)은 "커밋한 뒤 1~2분 안에 시각을 적은" 자리라 남긴다 —
 // 지어낸 시각은 그보다 멀다(360 에서 내가 낸 것이 -5분이었다).
+/**
+ * ㉙ 가 보는 **앱 소스 경로** — 지점 exe 안에 들어가는 폴더들(441).
+ * 459: 선언을 위로 올렸다 — `selftest()` 가 이 파일 중간에서 돌아가므로 `const` 가 그보다
+ * 아래에 있으면 **초기화 전 접근**(TDZ)으로 터진다(459 에서 겪었다).
+ */
+const ASSET_PATHS = ['src', 'electron', 'server'];
 const TIME_BEFORE = 2;   // 적은 시각이 커밋보다 뒤여도 되는 몫(적는 순서·반올림)
 const TIME_AFTER = 20;   // 커밋이 적은 시각보다 뒤일 수 있는 몫(검사·푸시가 사이에 든다)
 /** "지금 상태" 를 말하는 문서 — 숫자가 낡으면 읽는 사람이 틀린 상태를 믿는다 */
@@ -1131,6 +1137,9 @@ function selftest() {
         trap('electron 이 빠지면 잡는다', assetPathProblems(['src', 'server']).some(p => /electron/.test(p)));
         trap('server 가 빠지면 잡는다', assetPathProblems(['src', 'electron']).some(p => /server/.test(p)));
         trap('src 하나로 줄이면 잡는다', assetPathProblems(['src']).length === 1);
+        // 459(440~447 리뷰 L-4): 기준이 **한 벌**인지 — ASSET_PATHS 가 늘면 이 검사도 함께 안다
+        trap('기준이 늘면 빠진 것을 안다', assetPathProblems(ASSET_PATHS, [...ASSET_PATHS, 'nasOutbox']).some(p => /nasOutbox/.test(p)));
+        trap('기준이 그대로면 조용하다', assetPathProblems(ASSET_PATHS, ASSET_PATHS).length === 0);
         // 431: 머지 관문이 두 번 빨갰던 자리 — `--since` 에 시간대가 없으면 기계마다 다른 창을 본다
         trap('--since 에 +09:00 을 박는다', assetSinceIso('2026-11-30', '15', '25', '44') === '2026-11-30T15:25:44+09:00');
         // 437(리뷰 M-3): 날짜를 **문서에서** 받는다 — 상수로 굳히면 다시 빌드한 날 창이 틀어진다
@@ -2493,9 +2502,13 @@ function openItemProblems(rel, text, roadmap) {
  * (리뷰가 변이로 실측). 지점 앱은 `electron`(업데이트·창)과 `server`(NAS API)도 함께 쓰므로 그 둘이
  * 빠지면 "자산 뒤에 고친 것이 없다" 는 거짓이 조용히 통과한다. 상수로 꺼내 **셋이 다 있는지** 본다.
  */
-const ASSET_PATHS = ['src', 'electron', 'server'];
-function assetPathProblems(paths) {
-  const missing = ['src', 'electron', 'server'].filter(p => !paths.includes(p));
+/**
+ * 459(440~447 리뷰 **L-4**): 전에는 이 안에 **같은 리터럴이 한 벌 더** 있었다 — 한쪽만 늘리면
+ * "빠진 경로" 검사가 **늘어난 경로를 모르는 채** 통과한다(검사가 자기 기준을 두 벌 들고 있던 셈).
+ * 기준은 `ASSET_PATHS` 하나다.
+ */
+function assetPathProblems(paths, want = ASSET_PATHS) {
+  const missing = want.filter(p => !paths.includes(p));
   if (missing.length === 0) return [];
   return [`㉙ 이 보는 경로에서 ${missing.join('·')} 가 빠졌다 — 지점 앱은 그 폴더도 함께 쓴다(441)`];
 }
