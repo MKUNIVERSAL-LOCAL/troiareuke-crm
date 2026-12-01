@@ -1026,6 +1026,18 @@ function selftest() {
         trap('괄호가 없어도 열거를 요구한다', reviewItemListProblems('s.md', road(425), counts).some(p => /항목 열거가 없다/.test(p)));
         trap('괄호가 없어도 수를 겨룬다', reviewItemListProblems('s.md', '- [x] 425 — 417~419 리뷰를 전부 반영했다(항목: H-1~H-5 · M-1~M-9 · L-1~L-3)', counts).some(p => /L 가 12건인데 열거한 이름은 3개/.test(p)));
         trap('괄호 없는 꼴도 맞으면 조용하다', reviewItemListProblems('s.md', '- [x] 425 — 417~419 리뷰를 전부 반영했다(항목: H-1~H-5 · M-1~M-9 · L-1~L-12)', counts).length === 0);
+        // 450(440~447 리뷰 H-1): **열거한 이름이 반영 지도에 있는지**도 본다(개수만 맞추면 숨는다)
+        {
+          const full = new Set(['H-1','H-2','H-3','H-4','H-5','M-1','M-2','M-3','M-4','M-5','M-6','M-7','M-8','M-9','L-1','L-2','L-3','L-4','L-5','L-6','L-7','L-8','L-9','L-10','L-11','L-12']);
+          const miss = new Set([...full].filter(c => c !== 'L-12'));
+          const line = '- [x] 425 — 417~419 리뷰를 전부 반영했다(항목: H-1~H-5 · M-1~M-9 · L-1~L-12)';
+          const maps = new Map([['417~419', full]]);
+          trap('지도에 다 있으면 조용하다', reviewItemListProblems('s.md', line, counts, 421, maps).length === 0);
+          trap('지도에 없는 항목을 잡는다', reviewItemListProblems('s.md', line, counts, 421, new Map([['417~419', miss]])).some(p => /반영 지도에 없는 항목/.test(p) && /L-12/.test(p)));
+          trap('지도가 없으면 건너뛴다(옛 기록)', reviewItemListProblems('s.md', line, counts, 421, new Map()).length === 0);
+          trap('반영 지도를 읽는다', reviewMapCodes('# 417~419 … **반영 지도**: H-1·M-2 → 420 · L-3 → 421.').size === 3);
+          trap('지도가 없는 머리말은 null 이다', reviewMapCodes('# 417~419 리뷰 기록 — 반영 420') === null);
+        }
         // 442(427~430 리뷰 L-7): **200 상한**에 덫이 없었다 — 떼어도 조용했다(자릿수가 큰 범위로
         //      반복을 늘리는 것을 막는 장치인데 재현 수단이 없었다). 상한이 살아 있으면 그 범위는
         //      **읽히지 않아** 열거가 0개로 신고된다 — 상한을 떼면 2000000개로 신고되어 수가 달라진다.
@@ -2186,7 +2198,25 @@ function reviewSumProblems(rel, text, roadmapForSum = '') {
 function reviewFloorFor(rel, roadmap = ROADMAP) {
   return rel === roadmap ? 421 : 0;
 }
-function reviewItemListProblems(rel, text, counts = new Map(), floorNo = 421) {
+/**
+ * 리뷰 기록 머리말의 **반영 지도**에서 항목 이름을 모은다 (450, 440~447 리뷰 H-1)
+ *
+ * 왜: ㉗-2 는 열거한 **개수만** 겨뤘다. 447 이 `L-1~L-14`(14개)를 적어 선언 `LOW 14` 와 수가
+ * 맞았지만 **L-14 는 어느 묶음도 닫지 않았다** — 반영 지도에 21개만 있었고 ㉔·㉚ 도 각각의 이유로
+ * 조용했다(기계 셋이 동시에 눈이 멀었다). 그래서 **이름 하나하나가 지도에 있는지** 본다.
+ * 한계: 지도가 없는 옛 기록은 겨룰 것이 없어 **건너뛰고 그 수를 찍는다**(㉔ 가 빠진 함정을 피한다).
+ */
+function reviewMapCodes(head) {
+  const at = String(head).indexOf("**반영 지도**");
+  if (at < 0) return null;
+  // 450 변이에서 드러났다: 1200자 창이 **뒤에 오는 정정 문단**의 항목 이름까지 삼켰다 —
+  //      지도는 인용 블록 한 토막이므로 빈 인용줄에서 끊는다.
+  const br = String(head).slice(at).search(/\r?\n>[ \t]*\r?\n|\r?\n[ \t]*\r?\n/);
+  const end = br < 0 ? -1 : at + br;
+  const seg = String(head).slice(at, end < 0 ? at + 600 : end);
+  return new Set([...seg.matchAll(/\b([HML])-(\d{1,2})\b/g)].map(m => `${m[1]}-${m[2]}`));
+}
+function reviewItemListProblems(rel, text, counts = new Map(), floorNo = 421, maps = new Map()) {
   const out = [];
   out.skipped = 0;
   // 436(리뷰 M-1): 로그가 **출현 횟수**와 **줄 사건 수**를 나눠 "122 중 32" 처럼 읽혔다 —
@@ -2260,6 +2290,18 @@ function reviewItemListProblems(rel, text, counts = new Map(), floorNo = 421) {
       if (tok[3] !== undefined && tok[3] !== grade) continue; // 등급이 섞인 범위는 읽지 않는다
       if (to - from > 200) continue; // 427 리뷰 L-7: 자릿수가 큰 범위로 반복을 늘리지 않는다
       for (let i = from; i <= to; i += 1) got[grade].add(i);
+    }
+    // 450(440~447 리뷰 H-1): 개수만 맞추면 **빠진 항목이 숨는다** — 447 이 `L-1~L-14`(14개)를 적어
+    //      선언과 수가 맞았지만 L-14 는 어느 묶음도 닫지 않았다(반영 지도에 21개만 있었다).
+    //      그래서 **이름 하나하나가 그 리뷰 기록의 반영 지도에 있는지** 본다.
+    const map = maps.get(key);
+    if (map && map.size > 0) {
+      const names = ['H', 'M', 'L'].flatMap(g => [...got[g]].sort((a, b) => a - b).map(n => `${g}-${n}`));
+      out.mapChecked = (out.mapChecked || 0) + 1;
+      const missing = names.filter(code => !map.has(code));
+      if (missing.length > 0) {
+        out.push(`${rel}: ${key} 리뷰를 "전부 반영" 이라고 적었는데 **그 리뷰 기록의 반영 지도에 없는 항목**이 있다 — ${missing.join("·")}(어느 묶음이 닫았는지 지도에 적거나 "전부 반영" 을 내리세요, 450)`);
+      }
     }
     for (const g of ['H', 'M', 'L']) {
       if (got[g].size !== want[g]) {
@@ -3450,14 +3492,19 @@ function serverTestClaims(text, rel) {
   // 428(420~425 리뷰 M-4): ㉗-2 가 **로드맵만** 보고 있었다 — 자기 머리말이 동기로 든 브리핑 §1
   //      주장이 사정거리 밖이었다. 지금 상태 문서까지 본다. 수는 리뷰 기록 머리말에서 모은다.
   const reviewCounts = new Map();
+  const reviewMaps = new Map(); // 450: 범위 → 반영 지도의 항목 이름
   for (const f of fs.readdirSync(path.join(ROOT, 'docs')).filter(x => /^REVIEW-.*\.md$/.test(x))) {
     const head = read(`docs/${f}`).split(/\r?\n/)[0];
     const r = /^#\s*(\d{2,4})\s*[~-]\s*(\d{2,4})/.exec(head);
     const c = /\(\s*HIGH (\d+)[·,]\s*MED (\d+)[·,]\s*LOW (\d+)\s*\)/.exec(head);
     if (r && c) reviewCounts.set(`${Number(r[1])}~${Number(r[2])}`, { H: Number(c[1]), M: Number(c[2]), L: Number(c[3]) });
+    if (r) {
+      const codes = reviewMapCodes(read(`docs/${f}`).slice(0, 4000));
+      if (codes) reviewMaps.set(`${Number(r[1])}~${Number(r[2])}`, codes);
+    }
   }
   const items27 = [];
-  let seen27 = 0, skip27 = 0, docs27 = 0, lines27 = 0, noDecl27 = 0, checked27 = 0, reported27 = 0;
+  let seen27 = 0, skip27 = 0, docs27 = 0, lines27 = 0, noDecl27 = 0, checked27 = 0, reported27 = 0, mapChecked27 = 0;
   // 436(리뷰 H-1): 문서마다 쓸 바닥을 **한 벌로 먼저 만든다** — 아래 loop 와 그 뒤의 배선 확인이
   //      **같은 값**을 보므로, 바닥을 되돌리는 변이가 조용히 지나가지 못한다.
   const floors27 = [ROADMAP, ...CURRENT_DOCS].map(rel => [rel, reviewFloorFor(rel)]);
@@ -3467,12 +3514,13 @@ function serverTestClaims(text, rel) {
     docs27 += 1;
     seen27 += (text.match(/전부 반영/g) || []).length;
     // 436(리뷰 H-1): 바닥은 **로드맵 줄에만** — 상태 문서는 번호가 없어 전부 면제되고 있었다.
-    const found = reviewItemListProblems(rel, text, reviewCounts, floor27);
+    const found = reviewItemListProblems(rel, text, reviewCounts, floor27, reviewMaps);
     skip27 += found.skipped ?? 0;
     lines27 += found.lines ?? 0;
     noDecl27 += found.noDecl ?? 0;
     checked27 += found.checked ?? 0;
     reported27 += found.reported ?? 0;
+    mapChecked27 += found.mapChecked ?? 0;
     items27.push(...found);
   }
   for (const p of items27) problems.push(p);
@@ -3480,8 +3528,16 @@ function serverTestClaims(text, rel) {
   //      자리(과거 줄·수를 셀 수 없는 자리)를 함께 찍어, 조용한 구간이 로그에 드러나게 한다.
   // 436(리뷰 M-1): 출현 횟수와 줄 사건 수를 섞어 찍어 "122 중 32" 로 읽혔다 — **같은 단위(줄)**로
   //      넷을 찍는다(대조한 줄 + 선언 없는 줄 + 건너뛴 줄 = 전부 반영 줄). 출현 수는 따로 적는다.
-  console.log(`[check-docs-claims] ㉗ 리뷰 반영 수 선언 ${totals389}개(그중 로드맵 ${declRoadmap}개) — 부분의 합 대조(어긋남 ${claims389}건) · ㉗-2 문서 ${docs27}개: "전부 반영" 줄 ${lines27}개 = **대조 ${checked27}** + 신고 ${reported27} + 선언 없음 ${noDecl27} + 건너뜀 ${skip27}(출현 ${seen27}회) · 리뷰 기록에서 모은 수 ${reviewCounts.size}개 · 열거 대조(어긋남 ${items27.length}건)`);
+  console.log(`[check-docs-claims] ㉗ 리뷰 반영 수 선언 ${totals389}개(그중 로드맵 ${declRoadmap}개) — 부분의 합 대조(어긋남 ${claims389}건) · ㉗-2 문서 ${docs27}개: "전부 반영" 줄 ${lines27}개 = **대조 ${checked27}** + 신고 ${reported27} + 선언 없음 ${noDecl27} + 건너뜀 ${skip27}(출현 ${seen27}회) · 리뷰 기록에서 모은 수 ${reviewCounts.size}개 · 반영 지도 ${reviewMaps.size}개(겨룬 줄 ${mapChecked27}) · 열거 대조(어긋남 ${items27.length}건)`);
   if (lines27 !== checked27 + reported27 + noDecl27 + skip27) problems.push(`㉗-2 의 줄 셈이 맞지 않는다 — 줄 ${lines27} ≠ 대조 ${checked27} + 신고 ${reported27} + 선언 없음 ${noDecl27} + 건너뜀 ${skip27}(436)`);
+  // 450(변이 M2): 호출부가 지도를 넘기지 않아도 로그는 "지도 3개" 를 찍어 조용했다 —
+  //      **대조한 줄 수**를 세어, 지도가 있는데 한 줄도 겨루지 않았으면 신고한다(389 의 선).
+  // 450(변이 M3): 수집을 끄면 "지도 0개" 만 찍고 조용했다 — **문서에 지도가 몇 개 적혀 있는지**
+  //      따로 세어 맞춘다(세는 쪽과 읽는 쪽이 어긋나면 그것이 결함이다).
+  const mapDocs27 = fs.readdirSync(path.join(ROOT, "docs")).filter(x => /^REVIEW-.*\.md$/.test(x))
+    .filter(x => read(`docs/${x}`).slice(0, 4000).includes("**반영 지도**")).length;
+  if (mapDocs27 !== reviewMaps.size) problems.push(`㉗-2 가 반영 지도를 적은 리뷰 기록 ${mapDocs27}개 중 ${reviewMaps.size}개만 읽었다 — 지도 수집이 끊겼다(450)`);
+  if (reviewMaps.size > 0 && mapChecked27 === 0) problems.push(`㉗-2 가 반영 지도 ${reviewMaps.size}개를 모았는데 **한 줄도 겨루지 않았다** — 배선이 끊겼다(450, 변이 M2 가 조용했던 자리)`);
   if (checked27 === 0) problems.push(`㉗-2 가 열거를 대조한 줄이 **0개**다 — 읽기만 하고 아무것도 겨루지 않는다(436, 리뷰 M-1)`);
   // 436(리뷰 H-1): **배선 확인** — 상태 문서에 바닥이 남아 있으면 그 문서의 "전부 반영" 이 전부
   //      조용해진다(428 이 "문서 6개를 본다" 고 적고도 집행되지 않던 그 자리). 값으로 확인한다.
