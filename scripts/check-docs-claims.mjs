@@ -156,6 +156,41 @@ function markedPast(text, at) {
 }
 
 /**
+ * ㉖ 가 겨룰 **스펙 수 주장**을 한 글에서 모은다 (456, 440~447 리뷰 M-11 의 이웃 문제)
+ *
+ * 두 꼴을 받는다: `N 통과·M 건너뜀`(합을 겨룬다) · `스펙 N개`(총수를 겨룬다).
+ * 둘 다 **같은 줄에 주제어**(Playwright·E2E·스펙·조각·shard·테스트·--list)가 있어야 하고,
+ * 앞에 "당시" 표시나 `MM-DD HH:MM` 시각이 붙은 **과거 실행 기록**은 그때의 사실이므로 건너뛴다.
+ *
+ * 총수 꼴을 받는 이유(456): 스펙을 더한 묶음은 전수를 다시 돌리기 전까지 "N 통과" 를 **참으로 적을
+ * 수 없다**(전수는 메모리 규칙 때문에 오너 지시 뒤에만 돈다). 바닥이 그 주장을 요구하면 거짓을 적게
+ * 만든다 — 세는 방법이 같은(`--list`) 총수 주장을 같은 자격으로 받는다.
+ */
+export function specCountClaims(text) {
+  const claims = [];
+  const skipped = [];
+  const topic = /Playwright|playwright|E2E|e2e|스펙|조각|shard|테스트|--list/;
+  const lineOf = at => {
+    const s = text.lastIndexOf('\n', at) + 1;
+    const e = text.indexOf('\n', at) < 0 ? text.length : text.indexOf('\n', at);
+    return text.slice(s, e);
+  };
+  for (const m of text.matchAll(/(\d{2,4})\s*통과\s*[·,]\s*(?:(?:조건부\s*)?건너뜀\s*(\d{1,4})|(\d{1,4})\s*건너뜀)/g)) {
+    if (markedPast(text, m.index)) continue;
+    if (!topic.test(lineOf(m.index))) { skipped.push(`${m[0].trim()}(주제 밖)`); continue; }
+    if (/\d{2}-\d{2} \d{2}:\d{2}/.test(text.slice(Math.max(0, m.index - 40), m.index))) { skipped.push(`${m[0].trim()}(시각 박힌 과거 실행)`); continue; }
+    claims.push({ raw: m[0], sum: Number(m[1]) + Number(m[2] ?? m[3]) });
+  }
+  for (const m of text.matchAll(/스펙(?:은|이|을)?\s*\*{0,2}(\d{2,4})개/g)) {
+    if (markedPast(text, m.index)) continue;
+    if (!topic.test(lineOf(m.index))) { skipped.push(`${m[0].trim()}(주제 밖)`); continue; }
+    if (/\d{2}-\d{2} \d{2}:\d{2}/.test(text.slice(Math.max(0, m.index - 40), m.index))) { skipped.push(`${m[0].trim()}(시각 박힌 과거 실행)`); continue; }
+    claims.push({ raw: m[0], sum: Number(m[1]) });
+  }
+  return { claims, skipped };
+}
+
+/**
  * 면제·남은 수 주장(321) — 어느 가드의 수인지까지 고른다. 인용문·'당시'·기준 문구의 과거 표시는 주장이 아니다.
  *
  * 324(321~323 리뷰 M-4): 전에는 앞 220자에 `화면 칸`·`창 자리` 라는 **낱말**이 있으면 파생 수로 읽었다.
@@ -945,6 +980,14 @@ function selftest() {
       const pkgFix = JSON.stringify({ scripts: { 'check:docs': 'node scripts/check-docs-claims.mjs --selftest && node scripts/check-docs-claims.mjs', 'check:gap': 'node scripts/check-gap-claims.mjs' } });
       trap('npm 이름을 스크립트로 바꾼다', guardScriptOf(pkgFix, 'check:docs') === 'check-docs-claims' && guardScriptOf(pkgFix, 'check:gap') === 'check-gap-claims');
       trap('없는 npm 이름은 null', guardScriptOf(pkgFix, 'check:nope') === null);
+      // 456: ㉖ 가 겨룰 주장 모으기 — 두 꼴과 세 가지 면제
+      trap('통과·건너뜀 쌍을 합으로 읽는다', (() => { const r = specCountClaims('전체 Playwright 257 통과·2 건너뜀'); return r.claims.length === 1 && r.claims[0].sum === 259; })());
+      trap('총수 주장도 받는다', (() => { const r = specCountClaims('지금 Playwright 스펙 261개(--list 실측)'); return r.claims.length === 1 && r.claims[0].sum === 261; })());
+      trap('당시 표시는 과거다', specCountClaims('전체 Playwright 11-30 당시 257 통과·2 건너뜀').claims.length === 0);
+      trap('총수도 당시 표시를 본다', specCountClaims('Playwright 11-30 당시 스펙 259개').claims.length === 0);
+      trap('주제어가 없으면 건너뛴다', (() => { const r = specCountClaims('서버 시험 47 통과·0 건너뜀'); return r.claims.length === 0 && r.skipped.length === 1; })());
+      trap('시각이 박힌 과거 실행은 건너뛴다', specCountClaims('- 2026-11-30 23:59 재검증: Playwright 238 통과·21 건너뜀').claims.length === 0);
+      trap('총수와 쌍이 함께 있으면 둘 다 모은다', specCountClaims('Playwright 스펙 261개 · 전수 259 통과·2 건너뜀').claims.length === 2);
       // 다른 가드의 수를 적으면 **짝이 있을 때** 잡힌다(리뷰가 심어 통과시킨 바로 그 자리)
       const printedFix = { seen: new Set([85, 43, 29]), byGuard: new Map([['check-docs-claims', new Set([85, 7])], ['check-gap-claims', new Set([29])]]), dead: [] };
       const scriptOf = npm => guardScriptOf(pkgFix, npm);
@@ -3718,28 +3761,10 @@ function serverTestClaims(text, rel) {
   for (const rel of CURRENT_DOCS) {
     if (!fs.existsSync(path.join(ROOT, rel))) continue;
     const text = hiddenBlanked(read(rel));
-    // 387: `건너뜀` 을 **요구**한다 — 없이 보면 "수정 없이 통과)·리뷰 반영(242" 같은 평범한 글에서
-    //      짝이 생겨 거짓 경보가 났다(기준선에서 재며 알았다).
-    // 389(384~387 리뷰 M-5): **주제어도 요구**한다 — `test:server 47 통과·0 건너뜀`·
-    //      `test:outbox 12 통과, 0 건너뜀` 은 **다른 시험 묶음**인데 Playwright 수와 겨루게 됐다
-    //      (리뷰가 심어 거짓 경보 둘을 보였다). 그리고 **시각이 박힌 과거 실행 기록**은
-    //      그때의 사실이므로 세어서 건너뛴다(`markedPast` 는 앞 24자의 "당시" 만 본다).
-    for (const m of text.matchAll(/(\d{2,4})\s*통과\s*[·,]\s*(?:(?:조건부\s*)?건너뜀\s*(\d{1,4})|(\d{1,4})\s*건너뜀)/g)) {
-      if (markedPast(text, m.index, m[0].length)) continue;
-      // 389: 주제어는 **그 주장이 있는 줄 전체**에서 찾는다 — 앞 90자만 보니 살아 있는 주장
-      //      다섯 개가 전부 주제 밖으로 떨어졌다(브리핑은 한 줄이 아주 길다. 재며 알았다).
-      const lineStart = text.lastIndexOf('\n', m.index) + 1;
-      const lineEnd = text.indexOf('\n', m.index) < 0 ? text.length : text.indexOf('\n', m.index);
-      const hostLine = text.slice(lineStart, lineEnd);
-      if (!/Playwright|playwright|E2E|e2e|스펙|조각|shard|테스트/.test(hostLine)) { skipped389.push(`${m[0].trim()}(주제 밖)`); continue; }
-      // 397(393~396 리뷰 M-6): 396 은 이 판정을 줄 전체로 바꿨는데 그것은 **좁힌 것이 아니라**
-      //      **넓힌 것**이었다 — 시각이 줄 앞에 있고 수가 멀리 있으면 전에는 대조됐는데 면제됐다
-      //      (재검증 줄은 모두 `- YYYY-MM-DD HH:MM` 으로 시작하고 아주 길다). 주장 **앞 40자**
-      //      에 시각이 붙어 있을 때만 그때의 실행 기록으로 본다. 건너뛴 수는 세어 찍는다.
-      const near40 = text.slice(Math.max(0, m.index - 40), m.index);
-      if (/\d{2}-\d{2} \d{2}:\d{2}/.test(near40)) { skipped389.push(`${m[0].trim()}(시각 박힌 과거 실행)`); continue; }
-      pairs387.push({ rel, raw: m[0], sum: Number(m[1]) + Number(m[2] ?? m[3]) });
-    }
+    // 456: 주장 모으기는 순수 함수 `specCountClaims()` 가 한다 — 덫이 그 함수를 직접 잰다
+    const got = specCountClaims(text);
+    for (const c of got.claims) pairs387.push({ rel, raw: c.raw, sum: c.sum });
+    skipped389.push(...got.skipped);
   }
   if (pairs387.length > 0) {
     // 389(384~387 리뷰 L-2): `shell: true` 에 **인자 배열**을 함께 주면 Node 가 DEP0190 경고를 띄운다
