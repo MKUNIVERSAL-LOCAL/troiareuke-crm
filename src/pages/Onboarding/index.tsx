@@ -17,7 +17,7 @@ const steps = [
   { icon: <Users size={20} />, label: '직원 설정', desc: '직원 등록' },
   { icon: <Scissors size={20} />, label: '시술 항목', desc: '시술 항목 등록' },
   { icon: <Link2 size={20} />, label: '연동 설정', desc: '외부 서비스 연결' },
-  { icon: <CreditCard size={20} />, label: '무료 체험', desc: '14일 체험 시작' },
+  { icon: <CreditCard size={20} />, label: '사용 기간', desc: '본사에서 설정' },
   { icon: <CheckCircle size={20} />, label: '완료', desc: '시작 준비' },
 ];
 
@@ -191,25 +191,28 @@ export default function Onboarding() {
 
     const now = new Date();
     const expiresAt = new Date(now);
+    expiresAt.setMonth(expiresAt.getMonth() + 1); // 유료 플랜 1개월
 
-    if (plan === 'trial') {
-      expiresAt.setDate(expiresAt.getDate() + 14); // 14일 무료 체험
-    } else {
-      expiresAt.setMonth(expiresAt.getMonth() + 1); // 1개월
-    }
+    // 452(오너 지시 12-01): 지점에 "14일 체험" 을 말하지 않는다 — 사용 기간은 **본사가 계정마다**
+    // 정한다(어드민 > 사용자 관리 > 사용기간). 본사가 정한 날짜가 있으면 그것이 정본이고, 없으면
+    // 만료일을 **비워 둔다** — 없는 날짜를 지어내면 설정 > 구독이 거짓 날짜를 보여 준다.
+    const ownerEndsAt = (user as { serviceEndsAt?: string | null } | null)?.serviceEndsAt || null;
+    const expiresIso = plan === 'trial'
+      ? (ownerEndsAt ? new Date(ownerEndsAt).toISOString() : null)
+      : expiresAt.toISOString();
 
     const subscriptionData = {
       branch_id: user.branchId || user.id,
       plan,
       status: 'active',
       started_at: now.toISOString(),
-      expires_at: expiresAt.toISOString(),
+      expires_at: expiresIso,
       payment_method: plan === 'trial' ? null : 'card',
       amount: amount || 0,
       currency: 'KRW',
       imp_uid: impUid || null,
       merchant_uid: merchantUid || null,
-      notes: plan === 'trial' ? '14일 무료 체험' : `${plan} 플랜 결제`,
+      notes: plan === 'trial' ? '본사 설정 사용 기간' : `${plan} 플랜 결제`,
     };
 
     // 구독 기록: NAS 모드는 서버 계정이 플랜을 보유하므로 로컬 표시용만 저장
@@ -596,11 +599,11 @@ export default function Onboarding() {
             </StepWrapper>
           )}
 
-          {/* Step 4: 무료 체험 시작 (플랜은 체험 뒤 설정에서 — 여기서 고를 것은 없다) */}
+          {/* Step 4: 사용 기간 안내 (452 — 여기서 고를 것은 없다. 기간·플랜은 본사가 정한다) */}
           {step === 4 && (
-            <StepWrapper title="무료 체험 시작" subtitle="지금은 고를 것이 없어요 — 14일 무료 체험으로 시작하고, 유료 플랜은 체험 뒤 설정에서 바꿉니다">
+            <StepWrapper title="사용 기간 안내" subtitle="여기서 고를 것은 없습니다 — 사용 기간과 플랜은 본사에서 계정마다 설정합니다">
               <div className="space-y-3">
-                {/* 무료 체험 - 선택됨 */}
+                {/* 지금 쓰는 방식 — 본사 설정 */}
                 <div className="w-full text-left p-4 rounded-xl border-2 border-[#1a3a8f] bg-blue-50">
                   <div className="flex items-start gap-3">
                     <div className="w-10 h-10 rounded-xl flex items-center justify-center flex-shrink-0 bg-[#1a3a8f] text-white">
@@ -608,10 +611,10 @@ export default function Onboarding() {
                     </div>
                     <div className="flex-1">
                       <div className="flex items-center justify-between">
-                        <h3 className="text-sm font-bold text-gray-900">14일 무료 체험</h3>
-                        <p className="text-sm font-bold text-[#1a3a8f]">무료</p>
+                        <h3 className="text-sm font-bold text-gray-900">기본 사용</h3>
+                        <p className="text-sm font-bold text-[#1a3a8f]">본사 설정</p>
                       </div>
-                      <p className="text-xs text-gray-600 mt-0.5">모든 기능 체험 가능 · 신용카드 불필요</p>
+                      <p className="text-xs text-gray-600 mt-0.5">모든 기능을 쓸 수 있습니다 · 결제 정보 입력 없음</p>
                     </div>
                   </div>
                 </div>
@@ -638,7 +641,7 @@ export default function Onboarding() {
                 ))}
 
                 <div className="p-3 bg-blue-50 rounded-xl text-xs text-blue-600">
-                  14일 무료 체험 후 유료 플랜으로 전환할 수 있습니다. 체험 기간 중 모든 기능을 사용할 수 있습니다.
+                  사용 기간은 본사에서 계정마다 정하고, 끝나기 전에 본사에서 연장합니다. 기간 중에는 모든 기능을 쓸 수 있습니다.
                 </div>
               </div>
               <StepNav onPrev={() => setStep(3)} onNext={() => { setSelectedPlan('trial'); setStep(5); }} />
@@ -655,7 +658,7 @@ export default function Onboarding() {
               <p className="text-gray-400 mb-2 text-sm">{shopName}의 에스테틱 CRM이 준비되었습니다</p>
               <p className="text-xs text-primary-600 mb-2 font-medium">
                 {selectedPlan === 'trial'
-                  ? '14일 무료 체험이 시작됩니다'
+                  ? '본사에서 정한 사용 기간으로 시작합니다'
                   : `${PLANS.find(p => p.id === selectedPlan)?.name || ''} 플랜이 활성화되었습니다`}
               </p>
               <div className="grid grid-cols-2 gap-3 mb-8 text-sm">

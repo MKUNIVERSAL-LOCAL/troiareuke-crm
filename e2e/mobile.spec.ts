@@ -30,7 +30,7 @@ test('모바일 폭에서 가입·온보딩·핵심 화면이 가로 넘침 없�
   await page.getByPlaceholder('비밀번호 재입력').fill(PASSWORD);
   await page.getByRole('button', { name: '다음 단계' }).click();
   await page.getByText('전체 동의', { exact: true }).click();
-  await page.getByRole('button', { name: '무료 시작하기' }).click();
+  await page.getByRole('button', { name: /^(시작하기|무료 시작하기|가입 신청하기)$/ }).click(); // 452: 문구가 바뀌어도 받는다
   await expect(page).toHaveURL(/\/onboarding$/, { timeout: 15_000 });
 
   await expectNoHorizontalOverflow(page, '온보딩');

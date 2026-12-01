@@ -127,6 +127,12 @@ const shopTypeOptions = ['피부관리실', '에스테틱샵', '메디컬 에스
 
 const emptyServiceForm = { name: '', category: '', duration: 60, price: 0, description: '' };
 
+// 452(오너 지시 12-01, "무료 14일 이런 문구는 제외"): 'trial' 의 이름·설명은 코어
+// `src/lib/payment.ts` 에 "무료 체험" / "14일간 모든 기능 무료 체험" 으로 박혀 있다. 코어는
+// 잠겨 있어(CLAUDE.md §1) **보여 주는 말만** 여기서 바꾼다 — 플랜 식별자(trial)와 저장된 값은 그대로다.
+const planLabel = (p: PlanInfo) => (p.id === 'trial' ? '기본 사용' : p.name);
+const planDesc = (p: PlanInfo) => (p.id === 'trial' ? '사용 기간은 본사에서 계정마다 설정합니다' : p.description);
+
 export default function Settings() {
   const { user } = useAuth();
   // ?tab=services 같은 딥링크(예약·시술 안내, 첫 설정 체크리스트에서 진입) — 1회 캡처 후 URL 정리 (첫 실행 감사 2026-11-18)
@@ -332,18 +338,18 @@ export default function Settings() {
       setPlanChangeLoading(true);
       try {
         const now = new Date();
-        const expiresAt = new Date(now);
-        expiresAt.setDate(expiresAt.getDate() + 14);
 
+        // 452(오너 지시 12-01): 여기서 14일을 지어내지 않는다 — 사용 기간은 본사가 정하고,
+        // 모르면 **비워 둔다**(설정 > 구독이 "본사에서 설정합니다" 로 보여 준다).
         const subData = {
           branch_id: user?.branchId || user?.id || '',
           plan: plan.id,
           status: 'active' as const,
           started_at: now.toISOString(),
-          expires_at: expiresAt.toISOString(),
+          expires_at: null as string | null,
           amount: 0,
           currency: 'KRW',
-          notes: '무료 체험 전환',
+          notes: '기본 사용 전환',
         };
 
         localStorage.setItem('troiareuke_subscription', JSON.stringify({ ...subData, id: `sub_${Date.now()}` }));
@@ -1264,11 +1270,16 @@ export default function Settings() {
                         </div>
                         <div className="flex-1">
                           <h3 className="text-base font-bold text-gray-900">
-                            {PLANS.find(p => p.id === (currentSubscription?.plan || user?.plan))?.name || '무료 체험'}
+                            {(() => {
+                              const cur = PLANS.find(p => p.id === (currentSubscription?.plan || user?.plan));
+                              return cur ? planLabel(cur) : '기본 사용';
+                            })()}
                           </h3>
                           <p className="text-xs text-gray-600 mt-0.5">
                             {currentSubscription?.plan === 'trial'
-                              ? `무료 체험 중 (만료: ${currentSubscription.expiresAt ? formatLocalDate(String(currentSubscription.expiresAt)) : '알 수 없음'})`
+                              ? (currentSubscription.expiresAt
+                                  ? `사용 기간 ${formatLocalDate(String(currentSubscription.expiresAt))}까지 (본사 설정)`
+                                  : '사용 기간은 본사에서 설정합니다')
                               : currentSubscription?.amount
                                 ? `${currentSubscription.amount.toLocaleString()}원/월`
                                 : '활성 상태'}
@@ -1340,14 +1351,14 @@ export default function Settings() {
                             <div className="flex-1">
                               <div className="flex items-center justify-between">
                                 <h4 className="text-sm font-bold text-gray-900">
-                                  {plan.name}
+                                  {planLabel(plan)}
                                   {isCurrent && <span className="ml-2 text-xs font-medium text-primary-600">(현재 플랜)</span>}
                                 </h4>
                                 <p className="text-sm font-bold text-primary-700">
                                   {plan.price === 0 ? '무료' : `${plan.price.toLocaleString()}원/월`}
                                 </p>
                               </div>
-                              <p className="text-xs text-slate-600 mt-0.5">{plan.description}</p>
+                              <p className="text-xs text-slate-600 mt-0.5">{planDesc(plan)}</p>
                               <div className="flex flex-wrap gap-1.5 mt-2">
                                 {plan.features.map(f => (
                                   <span key={f} className="text-xs px-2 py-0.5 bg-gray-100 text-gray-600 rounded-full">{f}</span>

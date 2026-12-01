@@ -17,6 +17,7 @@
  * `--dry-run` 으로 지우지 않고 목록만 찍는다. `--selftest` 는 아래 덫으로 판정 함수를 시험한다.
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -40,24 +41,35 @@ export function pruneList(names, current) {
   });
 }
 
+/**
+ * 한 폴더를 정리한다 — **지우는 쪽**까지 덫으로 잴 수 있게 꺼냈다
+ * (452, 440~447 리뷰 **M-2**: "판정 함수에만 덫이 있고 정작 지우는 `main()` 은 아무도 보지 않는다").
+ * 돌려주는 것: 지운(또는 지울) 이름과 바이트. `dry` 면 **아무것도 지우지 않는다**.
+ */
+export function pruneDir(dir, current, { dry = false, log = () => {} } = {}) {
+  const out = { names: [], bytes: 0 };
+  if (!fs.existsSync(dir)) return out;
+  const names = fs.readdirSync(dir).filter(n => fs.statSync(path.join(dir, n)).isFile());
+  for (const n of pruneList(names, current)) {
+    const p = path.join(dir, n);
+    // 경로 안전 — 그 폴더 밖이면 멈춘다(실수로 다른 폴더를 지우지 않게)
+    if (!p.startsWith(dir + path.sep)) throw new Error(`경로가 ${dir} 를 벗어났다: ${p}`);
+    out.bytes += fs.statSync(p).size;
+    if (!dry) fs.rmSync(p);
+    out.names.push(n);
+    log(`  ${dry ? '[dry] ' : ''}지움 ${path.basename(dir)}/${n}`);
+  }
+  return out;
+}
+
 function main() {
   const dry = process.argv.includes('--dry-run');
   const current = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
   let removed = 0, bytes = 0;
   for (const d of DIRS) {
-    const dir = path.join(ROOT, d);
-    if (!fs.existsSync(dir)) continue;
-    const names = fs.readdirSync(dir).filter(n => fs.statSync(path.join(dir, n)).isFile());
-    const kill = pruneList(names, current);
-    for (const n of kill) {
-      const p = path.join(dir, n);
-      // 경로 안전 — ROOT/release* 밖이면 멈춘다(실수로 다른 폴더를 지우지 않게)
-      if (!p.startsWith(path.join(ROOT, d) + path.sep)) throw new Error(`경로가 ${d} 를 벗어났다: ${p}`);
-      bytes += fs.statSync(p).size;
-      if (!dry) fs.rmSync(p);
-      removed += 1;
-      console.log(`  ${dry ? '[dry] ' : ''}지움 ${d}/${n}`);
-    }
+    const r = pruneDir(path.join(ROOT, d), current, { dry, log: m => console.log(m) });
+    removed += r.names.length;
+    bytes += r.bytes;
   }
   console.log(`[prune-old-builds] 지금 버전 ${current} 만 남긴다 — ${dry ? '지울 것' : '지운 것'} ${removed}개 · ${(bytes / 1024 / 1024 / 1024).toFixed(2)}GB`);
 }
@@ -74,6 +86,35 @@ function selftest() {
   ok('비슷한 이름에 속지 않는다', pruneList(['TroiareukeCRM-Setup-1.0.64.exe.bak', 'TroiareukeCRM-Setup.exe', 'Setup-1.0.63.exe'], '1.0.64').length === 0);
   ok('버전을 읽는다', setupVersionOf('TroiareukeCRM-Setup-1.0.59.exe') === '1.0.59' && setupVersionOf('트로이아르케 CRM.exe') === null);
   ok('여럿이면 여럿을 고른다', pruneList(['TroiareukeCRM-Setup-1.0.62.exe', 'TroiareukeCRM-Setup-1.0.63.exe', 'TroiareukeCRM-Setup-1.0.64.exe'], '1.0.64').length === 2);
+
+  // ── 여기서부터는 **정말 지우는 쪽**을 잰다(452, 리뷰 M-2) — 임시 폴더에 가짜 빌드를 만들어 본다
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'prune-selftest-'));
+  const put = (n, bytes = 3) => { fs.writeFileSync(path.join(tmp, n), 'x'.repeat(bytes)); return n; };
+  const alive = n => fs.existsSync(path.join(tmp, n));
+  try {
+    put('TroiareukeCRM-Setup-1.0.63.exe', 10);
+    put('TroiareukeCRM-Setup-1.0.63.exe.blockmap', 5);
+    put('TroiareukeCRM-Setup-1.0.64.exe', 10);
+    put('트로이아르케 CRM.exe', 7);
+    put('latest.yml');
+    fs.mkdirSync(path.join(tmp, 'win-unpacked'));
+    put(path.join('win-unpacked', 'app.asar'), 4);
+
+    const dry = pruneDir(tmp, '1.0.64', { dry: true });
+    ok('dry-run 은 이름을 고르고도 지우지 않는다', dry.names.length === 2 && alive('TroiareukeCRM-Setup-1.0.63.exe'));
+    ok('dry-run 이 바이트를 센다', dry.bytes === 15);
+
+    const real = pruneDir(tmp, '1.0.64', { log: () => {} });
+    ok('구버전 설치본과 blockmap 을 정말 지운다', !alive('TroiareukeCRM-Setup-1.0.63.exe') && !alive('TroiareukeCRM-Setup-1.0.63.exe.blockmap'));
+    ok('지금 버전 설치본은 살아 있다', alive('TroiareukeCRM-Setup-1.0.64.exe'));
+    ok('포터블 exe 와 매니페스트는 살아 있다', alive('트로이아르케 CRM.exe') && alive('latest.yml'));
+    ok('폴더(win-unpacked)와 그 안은 건드리지 않는다', fs.existsSync(path.join(tmp, 'win-unpacked', 'app.asar')));
+    ok('지운 수와 바이트를 돌려준다', real.names.length === 2 && real.bytes === 15);
+    ok('두 번 돌려도 지울 것이 없다', pruneDir(tmp, '1.0.64').names.length === 0);
+    ok('없는 폴더는 조용히 0', pruneDir(path.join(tmp, '없는폴더'), '1.0.64').names.length === 0);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
   console.log(`[prune-old-builds] selftest OK — 덫 ${traps}종 통과(**이 수는 세어서 찍는다**)`);
 }
 

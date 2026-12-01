@@ -158,7 +158,7 @@ export default function Login() {
             <div className="mt-6 pt-6 border-t border-gray-100 text-center">
               <p className="text-sm text-gray-500">
                 계정이 없으신가요?{' '}
-                <Link to="/signup" className="text-blue-600 font-semibold hover:text-blue-700">무료로 시작하기</Link>
+                <Link to="/signup" className="text-blue-600 font-semibold hover:text-blue-700">가입 신청하기</Link>
               </p>
             </div>
 

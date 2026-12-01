@@ -53,7 +53,7 @@ export async function signupAndOnboard(page: Page, acc: E2EAccount) {
   await page.getByPlaceholder('비밀번호 재입력').fill(acc.password);
   await page.getByRole('button', { name: '다음 단계' }).click();
   await page.getByText('전체 동의', { exact: true }).click();
-  await page.getByRole('button', { name: '무료 시작하기' }).click();
+  await page.getByRole('button', { name: /^(시작하기|무료 시작하기|가입 신청하기)$/ }).click(); // 452: 문구가 바뀌어도 받는다
   await expect(page).toHaveURL(/\/onboarding$/, { timeout: 15_000 });
 
   await page.getByPlaceholder('예: 더마 에스테틱').fill(acc.shop);

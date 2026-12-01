@@ -217,7 +217,7 @@ export default function Signup() {
               <div className="flex gap-3">
                 <button onClick={() => setStep(1)} className="flex-1 py-3 bg-gray-100 text-gray-600 font-semibold rounded-xl hover:bg-gray-200">이전</button>
                 <button onClick={handleSubmit} disabled={loading} className="flex-1 py-3 bg-[#1a3a8f] text-white font-semibold rounded-xl hover:bg-[#0d2260] transition-all disabled:opacity-60">
-                  {loading ? '처리 중...' : (isAuthApiConfigured ? '가입 신청하기' : '무료 시작하기')}
+                  {loading ? '처리 중...' : (isAuthApiConfigured ? '가입 신청하기' : '시작하기')}
                 </button>
               </div>
             </>

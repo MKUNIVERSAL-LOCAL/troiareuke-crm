@@ -927,6 +927,14 @@ function selftest() {
       const pairs = pairTrapClaims(pairLine);
       trap('덫 수에 붙은 가드 이름을 읽는다', pairs.length === 3 && pairs[0].npm === 'check:docs' && pairs[1].npm === 'check:gap' && pairs[2].npm === null);
       trap('굵게 적은 덫 수도 짝짓는다', pairTrapClaims('덫 **85종**(`check:docs`)')[0].npm === 'check:docs');
+      // 452: 가드가 아닌 스크립트(`morning`·`prune:builds`)의 덫 수도 짝짓는다
+      trap('check: 가 아닌 이름도 짝짓는다', pairTrapClaims('덫 22종(`morning`)·덫 18종(`prune:builds`)').map(p => p.npm).join(',') === 'morning,prune:builds');
+      trap('한글 설명이 먼저 오면 여전히 짝이 아니다', pairTrapClaims('덫 8종(앞에 설명이 먼저 오고 `morning`)')[0].npm === null);
+      trap('--selftest 를 돌리는 스크립트는 목록에 든다', (() => {
+        const pkg = JSON.stringify({ scripts: { morning: 'node scripts/morning-prepare.mjs --selftest && node scripts/morning-prepare.mjs', dev: 'vite' } });
+        return guardScriptsFromPkg(pkg).join(',') === 'morning-prepare';
+      })());
+      trap('--selftest 가 없는 스크립트는 들지 않는다', guardScriptsFromPkg(JSON.stringify({ scripts: { 'release:run': 'node scripts/release-run.mjs' } })).length === 0);
       // 374: 괄호 안에 설명이 이어져도 짝을 읽는다
       // 374: 괄호 안 설명이 **길게** 이어져도 짝을 읽는다 — 처음 덫은 짧은 글이라 통과했는데
       //      실제 기록(설명 40자 이상)에서는 못 읽었다. 덫 입력을 실제 길이로 맞춘다.
@@ -2910,7 +2918,9 @@ function guardScriptsFromPkg(pkgText) {
   try { scripts = JSON.parse(pkgText).scripts || {}; } catch { return []; }
   const out = new Set();
   for (const [name, cmd] of Object.entries(scripts)) {
-    if (!name.startsWith('check:')) continue;
+    // 452: 정본은 "이름이 `check:` 로 시작" 이 아니라 **`--selftest` 를 돌리는 스크립트**다 —
+    //      `prune:builds`·`morning` 의 덫 수도 기계가 세어 기록과 겨루게 한다.
+    if (!name.startsWith('check:') && !String(cmd).includes('--selftest')) continue;
     for (const m of String(cmd).matchAll(/scripts\/([a-z0-9-]+)\.mjs/g)) out.add(m[1]);
   }
   return [...out].sort();
@@ -2945,7 +2955,9 @@ function pairTrapClaims(line) {
     //      전에는 괄호가 **가드 이름 바로 뒤에서 닫혀야** 했고, 넓힌 판도 괄호 안 설명이 40자를 넘으면
     //      못 읽었다 — **내 덫 입력이 실제 글보다 짧아** 그 한계를 보여 주지 못했다(374 에서 겪었다).
     //      이제 닫는 괄호를 요구하지 않고 **여는 괄호 바로 뒤의 이름**만 본다.
-    const g = /^\*{0,2}\s*\(`?(check:[a-z0-9-]+)`?/.exec(after);
+    // 452: 덫을 세어 찍는 스크립트는 `check:*` 만이 아니다 — `prune:builds`·`morning` 처럼
+    //      가드가 아닌 것도 `--selftest` 로 수를 찍는다. 이름 꼴을 넓혀 그 수도 짝짓는다.
+    const g = /^\*{0,2}\s*\(`?([a-z][a-z0-9-]*(?::[a-z0-9-]+)?)`?/.exec(after);
     out.push({ n: Number(m[1]), npm: g ? g[1] : null });
   }
   return out;
