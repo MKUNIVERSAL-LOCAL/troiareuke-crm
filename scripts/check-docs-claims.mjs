@@ -1181,6 +1181,13 @@ function selftest() {
           //      것이다: `startsWith`·`includes` 로 겨루는 구현이면 열린 L-1 이 닫힌 L-10 에 끌려간다.
           trap('이름을 통째로 겨룬다(L-1 이 L-10 에 끌려가지 않는다)', openItemProblems('r.md', rv, '- [x] 436 — 무언가(420~425 리뷰 L-10·L-11): 고쳤다.').length === 0);
           trap('다른 범위의 묶음 줄과는 짝짓지 않는다', openItemProblems('r.md', rv, '- [x] 437 — 무언가(410~413 리뷰 L-9): 고쳤다.').length === 0);
+          // 458(440~447 리뷰 M-5): 리뷰 범위 끝보다 **앞선 묶음**의 언급은 인용이다 — 닫음으로 읽지 않는다
+          const rvCite = '# 420~425 리뷰 기록\n\n> **아직 열려 있는**: L-9\n';
+          trap('범위 끝보다 앞선 묶음은 인용이다', openItemProblems('r.md', rvCite, '- [x] 423 — 무언가(420~425 리뷰 L-9 가 찾았다): 적었다.').length === 0);
+          trap('그 인용을 세어 둔다', openItemProblems('r.md', rvCite, '- [x] 423 — 무언가(420~425 리뷰 L-9 가 찾았다): 적었다.').cited === 1);
+          trap('범위 끝과 같은 묶음도 인용이다', openItemProblems('r.md', rvCite, '- [x] 425 — 무언가(420~425 리뷰 L-9): 적었다.').length === 0);
+          trap('범위 끝 다음 묶음은 닫음이다', openItemProblems('r.md', rvCite, '- [x] 426 — 무언가(420~425 리뷰 L-9): 고쳤다.').length === 1);
+          trap('닫음 자리는 인용으로 세지 않는다', openItemProblems('r.md', rvCite, '- [x] 426 — 무언가(420~425 리뷰 L-9): 고쳤다.').cited === 0);
           trap('열린 항목을 읽는다', openItemProblems('r.md', rv, no434).open.join('·') === 'L-1·L-6·L-9');
           trap('머리말에 열린 자리가 없으면 겨루지 않는다', openItemProblems('r.md', '# 420~425 리뷰 기록', road).open.length === 0);
         }
@@ -2433,18 +2440,29 @@ function openItemProblems(rel, text, roadmap) {
   out.open = open;
   if (open.length === 0) return out;
   // 묶음 줄이 "이 범위의 리뷰 X·Y 를 반영했다" 고 적는 자리만 모은다(머리의 괄호 꼴).
+  //
+  // 458(440~447 리뷰 **M-5**): 전에는 **출처 인용**도 "닫았다" 로 읽었다. 리뷰가 전수로 재니
+  //   같은 항목을 두 묶음 이상이 닫았다고 읽히는 자리가 **6건**이었고, 그중 408 줄의 원문은
+  //   "414~416 리뷰 H-2 가 찾았다" 는 **인용**이다. 기계 규칙은 명확하다 — 리뷰 범위가 A~B 면
+  //   **B 보다 큰 묶음만** 그 리뷰를 닫을 수 있다(그 리뷰는 B 가 끝난 뒤에 나왔으니까).
+  //   B 이하의 언급은 인용으로 보고 **수를 세어 찍는다**(조용히 버리지 않는다).
   const closed = new Map();
+  const rangeEnd = Number(head[2]);
+  let cited = 0;
   for (const line of String(roadmap).split('\n')) {
     const b = /^- \[x\] (\d{3,4}) —/.exec(line);
     if (!b) continue;
     const re = new RegExp(range.replace('~', '~') + ' 리뷰 ((?:[HML]-\\d{1,2}(?:·|, )?)+)', 'g');
+    const isCitation = Number(b[1]) <= rangeEnd; // 458: 리뷰보다 먼저 끝난 묶음 → 인용이다
     for (const m of line.matchAll(re)) {
       for (const c of m[1].matchAll(/([HML])-(\d{1,2})/g)) {
         const code = `${c[1]}-${c[2]}`;
+        if (isCitation) { cited += 1; continue; }
         if (!closed.has(code)) closed.set(code, b[1]);
       }
     }
   }
+  out.cited = cited;
   for (const code of open) {
     if (closed.has(code)) {
       out.push(`${rel}: 머리말이 ${code} 를 **아직 열려 있다**고 적었는데 묶음 **${closed.get(code)}** 줄이 그것을 반영했다고 적는다 — 둘 중 하나가 거짓이다(434)`);
@@ -3713,15 +3731,16 @@ function serverTestClaims(text, rel) {
 {
   const road434 = read(ROADMAP);
   const files434 = fs.readdirSync(path.join(ROOT, 'docs')).filter(f => /^REVIEW-\d+-\d+.*\.md$/.test(f)).sort();
-  let docs434 = 0, openAll = 0;
+  let docs434 = 0, openAll = 0, citedAll = 0;
   for (const f of files434) {
     const rel = `docs/${f}`;
     const found = openItemProblems(rel, hiddenBlanked(read(rel)), road434);
     docs434 += 1;
     openAll += found.open.length;
+    citedAll += found.cited ?? 0;
     for (const p of found) problems.push(p);
   }
-  console.log(`[check-docs-claims] ㉚ 리뷰 기록 ${docs434}개의 머리말 — 열린 항목 ${openAll}개를 묶음 줄의 반영 목록과 대조${openAll === 0 ? ' (열린 항목이 없어 지금은 겨룰 것이 없다 — 찍기)' : ''}`);
+  console.log(`[check-docs-claims] ㉚ 리뷰 기록 ${docs434}개의 머리말 — 열린 항목 ${openAll}개를 묶음 줄의 반영 목록과 대조 · 인용으로 본 언급 ${citedAll}자리(리뷰 범위 끝보다 앞선 묶음 — 458)${openAll === 0 ? ' (열린 항목이 없어 지금은 겨룰 것이 없다 — 찍기)' : ''}`);
   if (docs434 === 0) problems.push(`㉚ 가 리뷰 기록을 하나도 찾지 못했다 — 배선이 끊겼다(434)`);
 }
 
