@@ -209,6 +209,9 @@ export default function Treatments() {
                     {t.skinCondition && (
                       <p className="text-xs text-primary-600 mt-1">피부상태: {t.skinCondition}</p>
                     )}
+                    {t.staffNotes && (
+                      <p className="text-xs text-gray-600 mt-1 whitespace-pre-line line-clamp-2" data-testid="treatment-row-memo">메모: {t.staffNotes}</p>
+                    )}
                   </div>
                 </div>
               </button>
@@ -279,6 +282,9 @@ export default function Treatments() {
                   </p>
                   {t.skinCondition && (
                     <p className="text-xs text-primary-600 mt-1">피부상태: {t.skinCondition}</p>
+                  )}
+                  {t.staffNotes && (
+                    <p className="text-xs text-gray-600 mt-1 whitespace-pre-line line-clamp-2" data-testid="treatment-row-memo">메모: {t.staffNotes}</p>
                   )}
                 </div>
                 <div className="text-right flex-shrink-0">

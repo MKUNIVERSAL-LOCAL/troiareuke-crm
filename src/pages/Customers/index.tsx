@@ -1171,17 +1171,14 @@ export default function Customers() {
     });
   }
 
-  // 체크된 피부 문제 → 추천 홈케어 세트를 '추천 제품·솔루션' 칸에 자동 반영
+  // 체크된 피부 문제 → 추천 홈케어 세트 이름만 '1:1 맞춤 솔루션' 칸에 반영
+  // (오너 2026-12-08: 설명은 관리사가 세트명만 보고 할 수 있다. '추천 제품·프로그램' 칸은 프로그램 전용이라 건드리지 않는다)
   function applyHomecareRecommendation() {
     const sets = recommendHomecare(consultForm.homecareProblems);
     if (sets.length === 0) return;
-    // 추천 제품: 세트별 스텝 제품을 중복 없이 모음
-    const products = Array.from(new Set(sets.flatMap(s => s.steps)));
-    // 솔루션 요약: 세트명 + 설명
-    const summary = sets.map(s => `[${s.name}] ${s.description}`).join('\n');
+    const summary = sets.map(s => `[${s.name}]`).join('\n');
     setConsultForm(f => ({
       ...f,
-      recommendedProducts: products.join(', '),
       recommendedSolution: f.recommendedSolution
         ? `${f.recommendedSolution}\n\n■ 추천 홈케어\n${summary}`
         : `■ 추천 홈케어\n${summary}`,
@@ -2368,6 +2365,7 @@ export default function Customers() {
                           </div>
                           <p className="text-xs text-gray-600 mt-0.5">{log.treatmentDetails || log.programName || '시술 내역 없음'}</p>
                           {log.skinCondition && <p className="text-xs text-gray-400 mt-0.5">피부 상태: {log.skinCondition}</p>}
+                          {log.staffNotes && <p className="text-xs text-gray-600 mt-0.5 whitespace-pre-line line-clamp-2" data-testid="customer-treatment-memo">메모: {log.staffNotes}</p>}
                           <TreatmentPhotoStrip logId={log.id} treatmentDate={log.treatmentDate} customerName={selected.name} tick={photoTick + photoCacheVersion} onOpen={setLightbox} />
                         </div>
                       ))}
@@ -3013,6 +3011,7 @@ export default function Customers() {
                           </div>
                           {log.staffName && <p className="text-xs text-slate-600">담당: {log.staffName}</p>}
                           {log.treatmentDetails && <p className="text-xs text-gray-500 mt-0.5 line-clamp-1">{log.treatmentDetails}</p>}
+                          {log.staffNotes && <p className="text-xs text-gray-600 mt-0.5 whitespace-pre-line line-clamp-2" data-testid="customer-treatment-memo">메모: {log.staffNotes}</p>}
                           <TreatmentPhotoStrip logId={log.id} treatmentDate={log.treatmentDate} customerName={selected.name} tick={photoTick + photoCacheVersion} onOpen={setLightbox} />
                         </div>
                       </div>
@@ -3730,7 +3729,7 @@ export default function Customers() {
                       ))}
                       <button type="button" onClick={applyHomecareRecommendation}
                         className="w-full mt-1 text-xs px-2.5 py-1.5 rounded-lg bg-indigo-600 text-white font-medium hover:bg-indigo-700">
-                        ↓ 추천 홈케어를 제품·솔루션 칸에 자동 입력
+                        ↓ 추천 홈케어를 1:1 맞춤 솔루션 칸에 자동 입력
                       </button>
                     </div>
                   );
