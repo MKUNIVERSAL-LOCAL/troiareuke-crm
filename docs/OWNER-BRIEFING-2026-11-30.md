@@ -185,12 +185,12 @@ B-2(서버 배포 묶음) · B-4(캠페인 서버 디스패처) · C-7/C-8(본�
 
 | 장치 | 무엇을 막는가 | 어디서 돌아가는가 |
 |---|---|---|
-| `npm run check:rules` | **테스트가 한 번도 부르지 않는 공식**(순수 규칙 57모듈·241함수 전부 호출 확인) | client-ci · release:all · release:checks · 묶음 게이트 |
-| `npm run check:testids` | **스펙이 한 번도 보지 않는 화면 칸**(229칸 중 229칸 덮임 — 면제 0개, 321) | 같음 |
+| `npm run check:rules` | **테스트가 한 번도 부르지 않는 공식**(순수 규칙 58모듈·247함수 전부 호출 확인) | client-ci · release:all · release:checks · 묶음 게이트 |
+| `npm run check:testids` | **스펙이 한 번도 보지 않는 화면 칸**(234칸 중 234칸 덮임 — 면제 0개, 321) | 같음 |
 | `npm run check:modal-a11y` | **접근성 검사가 한 번도 열지 않는 창**(창 자리 56개 중 **55자리** 덮임, 남은 1개는 사유를 적음 — 289 신설, 322~325 에서 흉내 서버 빌드로 **어드민 창 열한 개와 지점 결제 요청·캠페인 실행 창까지** 덮었고 그 자리에서 막는 위반 **아홉**을 찾아 고쳤습니다(남은 하나는 앱 카메라 오버레이 — 비디오가 떠 대비 측정이 흔들립니다)) | 같음 |
 | `npm run gate:light` | 묶음마다 tsc·빌드·불변 검사·스모크·코어 잠금을 한 번에(`.gate/gateNN.log`) | 세션에서 수동 |
 | `npm run check:dead-export` | **아무도 쓰지 않는 코드**(`src` 의 미사용 export) — 315·316 에서 42개를 걷었고(죽은 컴포넌트 하나는 선언째), 새로 생기면 실패합니다. 남은 7개는 코어 잠금 파일이라 승인 뒤 정리합니다 | client-ci · release:all · release:checks · 묶음 게이트 |
-| `npm run check:decorative` | **"동작하는 척" 하는 요소**(onClick 없는 단추·저장 안 되는 입력칸, CLAUDE.md 2절 금지) — 지금 단추 722개·입력칸 239개 전부 동작이 붙어 있고 그 상태를 고정합니다(314·316·317) | client-ci · release:all · release:checks · 묶음 게이트 |
+| `npm run check:decorative` | **"동작하는 척" 하는 요소**(onClick 없는 단추·저장 안 되는 입력칸, CLAUDE.md 2절 금지) — 지금 단추 725개·입력칸 239개 전부 동작이 붙어 있고 그 상태를 고정합니다(314·316·317) | client-ci · release:all · release:checks · 묶음 게이트 |
 | `npm run check:keyboard` | **마우스로만 쓸 수 있는 자리**(키보드로 닿지 않는 카드·행) — 318 에서 지점 직원이 매일 쓰는 **직원 카드**가 그랬습니다(Tab 으로 닿지 않아 마우스 없이는 직원 상세를 열 수 없었습니다). 지금은 0자리이고 그 상태를 고정합니다(318) | client-ci · release:all · release:checks · 묶음 게이트 |
 | `npm run check:gap` | **계획의 근거인 GAP 표가 낡는 것**(303 — 표 구조·상태 기호·근거로 적은 묶음 번호 실재·위치 파일 실재·완료 기준의 명령/스펙 실재·요약 절의 항목 코드. ) | client-ci · release:all · release:checks · 묶음 게이트 |
 | `npm run check:save` | **설정 저장 판정을 버리고 "저장했습니다" 라고 말하는 새 자리**(304 — `setPreference` 호출 전수를 보고, 버리는 자리는 이유를 적게 한다. ) | client-ci · release:all · release:checks · 묶음 게이트 |

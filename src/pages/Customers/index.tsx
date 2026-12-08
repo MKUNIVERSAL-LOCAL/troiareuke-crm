@@ -298,6 +298,16 @@ function CustomerPaymentHistory({ customerId, compact, onAdd }: { customerId: st
  * 프로그램 카드의 차감·이용 내역 — 어떤 관리로 몇 회가 차감됐는지(시술 기록 연동). PC 상세 패널에만 있던 것을 모바일 카드에도 (2026-11-19 ㊹).
  * 회차권은 '차감 내역 -N회', 기간제는 '이용 내역'(차감 표기 없음). 10건까지, 나머지는 최근 시술 기록으로.
  */
+/** 회차권 등록의 회차 선택지 0~99 (오너 2026-12-08) */
+const SESSION_CHOICES = Array.from({ length: 100 }, (_, i) => i);
+/** 고른 회차 → 저장값. 0 은 기간제(null), 빈 값·이상값은 프로그램 기본 */
+function sessionsFromForm(value: string, programDefault: number | null | undefined): number | null {
+  if (value.trim() === '') return programDefault ?? null;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 0 || n > 99) return programDefault ?? null;
+  return n === 0 ? null : n;
+}
+
 function ProgramUsageList({ cp, customerId }: { cp: CustomerProgram; customerId: string }) {
   const deductions = TreatmentLogStore.getByCustomer(customerId).filter(t => t.customerProgramId === cp.id && t.sessionsUsed > 0);
   if (deductions.length === 0) return null;
@@ -724,7 +734,7 @@ export default function Customers() {
       <GitMerge size={12} />중복 의심 고객 {dupCandidates.length}명 — 병합하기
     </button>
   );
-  const [progForm, setProgForm] = useState({ programId: '', pricePaid: '', paymentMethod: '카드' as PaymentMethod, purchaseDate: today(), notes: '' });
+  const [progForm, setProgForm] = useState({ programId: '', pricePaid: '', sessions: '', paymentMethod: '카드' as PaymentMethod, purchaseDate: today(), notes: '' });
 
   // 시술 기록 (차감) 모달
   const [showTreatmentModal, setShowTreatmentModal] = useState(false);
@@ -815,6 +825,7 @@ export default function Customers() {
       managerNote: c.managerNote || '',
       recommendedSolution: c.recommendedSolution || '',
       recommendedProducts: (c.recommendedProducts || []).join(', '),
+      homecareProblems: [...(c.homecareProblems || [])],
       nextConsultDate: c.nextConsultDate || '',
     });
     setKakaoMsg(null);
@@ -1052,6 +1063,9 @@ export default function Customers() {
       recommendedProducts: consultForm.recommendedProducts
         ? consultForm.recommendedProducts.split(',').map(s => s.trim()).filter(Boolean)
         : [],
+      // 본사 집계(연령대·지역별 홈케어)용 — 체크한 문제와 그때 추천된 세트 이름을 구조화해 남긴다 (12-08)
+      homecareProblems: consultForm.homecareProblems,
+      homecareSets: recommendHomecare(consultForm.homecareProblems).map(s => s.name),
       nextConsultDate: consultForm.nextConsultDate || undefined,
       photos: [],
     };
@@ -1766,7 +1780,8 @@ export default function Customers() {
       programId: prog.id,
       programName: prog.name,
       category: prog.category,
-      totalSessions: prog.totalSessions,
+      // 회차는 등록 때 0~99 로 고른다(오너 2026-12-08). 0 = 회차를 세지 않는 기간제
+      totalSessions: sessionsFromForm(progForm.sessions, prog.totalSessions),
       pricePaid,
       paymentMethod: progForm.paymentMethod,
       purchaseDate: progForm.purchaseDate,
@@ -1775,7 +1790,7 @@ export default function Customers() {
     });
 
     setShowProgramModal(false);
-    setProgForm({ programId: '', pricePaid: '', paymentMethod: '카드', purchaseDate: today(), notes: '' });
+    setProgForm({ programId: '', pricePaid: '', sessions: '', paymentMethod: '카드', purchaseDate: today(), notes: '' });
     setCustomerPrograms(CustomerProgramStore.getByCustomer(selected.id));
     loadAll();
     // 결제 저장으로 누적결제액(totalSpent)이 갱신됐으므로 상세 헤더도 즉시 반영
@@ -3338,7 +3353,7 @@ export default function Customers() {
                   value={progForm.programId}
                   onChange={e => {
                     const prog = programs.find(p => p.id === e.target.value);
-                    setProgForm(f => ({ ...f, programId: e.target.value, pricePaid: prog ? prog.price.toString() : '' }));
+                    setProgForm(f => ({ ...f, programId: e.target.value, pricePaid: prog ? prog.price.toString() : '', sessions: prog ? String(prog.totalSessions ?? 0) : '' }));
                   }}
                   className="w-full px-3 py-2 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-300"
                 >
@@ -3362,6 +3377,19 @@ export default function Customers() {
                   <p>📋 {selectedProgForForm.category} / {selectedProgForForm.totalSessions ? `${selectedProgForForm.totalSessions}회권` : '기간제'}</p>
                   {selectedProgForForm.validityDays && <p>📅 유효기간: {selectedProgForForm.validityDays}일</p>}
                   <p>💰 정가: {formatPrice(selectedProgForForm.price)}</p>
+                </div>
+              )}
+
+              {selectedProgForForm && (
+                <div>
+                  <label className="block text-xs font-medium text-gray-600 mb-1">회차</label>
+                  <select aria-label="회차" data-testid="program-sessions" value={progForm.sessions}
+                    onChange={e => setProgForm(f => ({ ...f, sessions: e.target.value }))}
+                    className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-300">
+                    {SESSION_CHOICES.map(n => (
+                      <option key={n} value={String(n)}>{n === 0 ? '0회 (기간제 — 회차를 세지 않음)' : `${n}회`}{n === (selectedProgForForm.totalSessions ?? 0) ? ' · 프로그램 기본' : ''}</option>
+                    ))}
+                  </select>
                 </div>
               )}
 
@@ -3695,7 +3723,7 @@ export default function Customers() {
                   {HOMECARE_PROBLEMS.map(problem => {
                     const active = consultForm.homecareProblems.includes(problem);
                     return (
-                      <button key={problem} type="button" onClick={() => toggleHomecareProblem(problem)}
+                      <button key={problem} type="button" aria-pressed={active} onClick={() => toggleHomecareProblem(problem)}
                         className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
                           active ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-gray-500 border-gray-200 hover:border-indigo-300'
                         }`}>

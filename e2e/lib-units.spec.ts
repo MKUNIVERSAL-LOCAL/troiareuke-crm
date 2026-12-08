@@ -18,6 +18,7 @@ import { smsBytes, SMS_BYTE_LIMIT } from '../src/lib/smsBytes';
 import { sanitizeStorageSnapshot, backupTableShape } from '../src/lib/backupSanitize';
 import { computeRevisitDue, daysBetween, addDays, toISO } from '../src/lib/revisitRule';
 import { nextBirthday } from '../src/lib/birthdayRule';
+import { regionOf, ageBucketOf, splitSymptoms, homecareFromSolution, summarizeInsights, insightsCsv } from '../src/lib/customerInsightsRule';
 import { summarizeDailyClose, formatDailyCloseMessage } from '../src/lib/dailyCloseSummary';
 import { tagRefund, refundedOn, memoWithoutRefundTag } from '../src/lib/refundDate';
 import { statsFor } from '../src/lib/customerStatsRule';
@@ -3283,4 +3284,48 @@ test('취소 사유 스펙의 조건부 단정이 도는 날 수 (456, 리뷰 M-
   expect(Number((runs / days * 100).toFixed(1))).toBe(45.3);
   expect(zeroWeeks).toBe(180); // 420 이 찾은 "이동 없이 이미 달 경계" 인 날
   expect(silentZero).toBe(0); // 456: 그 180일은 **도는 쪽**이다(439 의 "그중" 이 틀렸다)
+});
+
+test('고객 인사이트 집계 규칙 (12-08) — 시·도, 만 나이 연령대, 피부 상태 낱말, 옛 상담의 홈케어 살리기, CSV', () => {
+  expect(regionOf('서울특별시 강남구 테헤란로 1')).toBe('서울');
+  expect(regionOf('경기도 성남시')).toBe('경기');
+  expect(regionOf('충청북도 청주시')).toBe('충북');
+  expect(regionOf('전북특별자치도 전주시')).toBe('전북');
+  expect(regionOf('경상남도 창원시')).toBe('경남');
+  expect(regionOf('')).toBe('미입력');
+  expect(regionOf(null)).toBe('미입력');
+  expect(regionOf('어딘가')).toBe('미입력');
+
+  // 만 나이 — 생일 전날은 한 살 적다
+  expect(ageBucketOf('1997-12-09', '2026-12-08')).toBe('20대'); // 28세(생일 전)
+  expect(ageBucketOf('1996-12-08', '2026-12-08')).toBe('30대'); // 생일 당일 30세
+  expect(ageBucketOf('19961208', '2026-12-08')).toBe('30대'); // 구분자 없는 꼴
+  expect(ageBucketOf('2010-01-01', '2026-12-08')).toBe('10대 이하');
+  expect(ageBucketOf('1950-01-01', '2026-12-08')).toBe('60대 이상');
+  expect(ageBucketOf('', '2026-12-08')).toBe('미입력');
+  expect(ageBucketOf('2030-01-01', '2026-12-08')).toBe('미입력'); // 미래 날짜
+  expect(ageBucketOf(undefined, '2026-12-08')).toBe('미입력');
+
+  expect(splitSymptoms('건조, 피지과다 / 트러블')).toEqual(['건조', '피지과다', '트러블']);
+  expect(splitSymptoms('')).toEqual([]);
+
+  // 12-08 이전 상담: "■ 추천 홈케어" 아래 [세트명] 만, 그 위의 대괄호는 무시
+  expect(homecareFromSolution('[메모] 진행\n\n■ 추천 홈케어\n[피지조절 케어세트] 설명\n[기미/잡티 케어세트]')).toEqual(['피지조절 케어세트', '기미/잡티 케어세트']);
+  expect(homecareFromSolution('[피지조절 케어세트]')).toEqual([]); // 머리말 없으면 세지 않는다
+  expect(homecareFromSolution(undefined)).toEqual([]);
+
+  // 같은 고객 id 라도 지점이 다르면 다른 고객 — 지점 안에서만 잇는다
+  const s = summarizeInsights([
+    { branchId: 'a', branchName: 'A', customers: [{ id: 'c1', birth_date: '2000-01-01' }, { id: 'x', is_active: false }], consultations: [{ customer_id: 'c1', concerns: ['여드름', '여드름'], homecare_sets: ['피지조절 케어세트'] }], treatments: [{ customer_id: 'c1', program_name: 'RX' }], customerPrograms: [] },
+    { branchId: 'b', branchName: 'B', customers: [{ id: 'c1', birth_date: '1980-01-01' }], consultations: [], treatments: [{ customer_id: 'c1', program_name: 'RX' }], customerPrograms: [{ program_name: 'RX' }] },
+  ], '2026-12-08');
+  expect(s.customers).toBe(2); // 비활성 제외
+  expect(s.concerns).toEqual([{ label: '여드름', count: 1 }]); // 한 상담 안의 중복은 1번
+  expect(s.byAge.find(a => a.age === '20대')!.programs).toEqual([{ label: 'RX', count: 1 }]);
+  expect(s.byAge.find(a => a.age === '40대')!.programs).toEqual([{ label: 'RX', count: 1 }]);
+  expect(s.homecareStructured).toBe(1);
+  expect(s.ageKnownRate).toBe(1);
+  const csv = insightsCsv('전체, 지점', s);
+  expect(csv.split('\n')[0]).toBe('범위,항목,구분,값');
+  expect(csv).toContain('"전체, 지점",피부 고민,여드름,1'); // 쉼표 든 값은 따옴표
 });

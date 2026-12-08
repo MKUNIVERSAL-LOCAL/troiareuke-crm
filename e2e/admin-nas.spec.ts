@@ -213,3 +213,80 @@ test('어드민 콘솔(NAS 흉내): 승인된 지점만 집계, 최신 버전 �
   const unexpected = [...new Set(unmocked)].filter(p => !p.startsWith('/api/data/') && p !== '/api/ai/status');
   expect(unexpected, '흉내 내지 않은 서버 경로').toEqual([]);
 });
+
+// ── 고객 인사이트 (12-08 오너 요청) — 지점·지역·전체, 연령대별 프로그램·홈케어, 승인 대기 지점 제외, 이름 비노출 ──
+test('어드민 고객 인사이트: 지점·지역·전체 집계와 연령대별 프로그램·홈케어', async ({ page }) => {
+  test.slow();
+  await mockNas(page);
+  const addr: Record<string, string> = { 'u-gn-admin': '서울특별시 강남구 테헤란로 1', 'u-pg-admin': '경기도 성남시 분당구 판교역로 2' };
+  await page.route(`${API}/api/admin/users`, route => json(route, { users: USERS.map(u => ({ ...u, shopAddress: addr[u.id] })) }));
+  const zero = { customers: { total: 0, new30d: 0 }, revenue: { total: 0, refunded: 0, paymentCount: 0 }, revenueMonthly: [], revenueDaily: [], reservations: { total: 0, completed: 0, upcoming: 0 }, treatments: 0 };
+  await page.route(`${API}/api/admin/analytics`, route => json(route, { generatedAt: '2026-12-08T00:00:00.000Z', branches: [
+    { ...zero, branchId: 'b-gn', branchName: '강남점' }, { ...zero, branchId: 'b-pg', branchName: '판교점' }, { ...zero, branchId: 'b-pending', branchName: '신청만한점' },
+  ] }));
+  const y = (age: number) => `${2026 - age}-01-01`; // 오늘(12월) 기준 만 나이 = age
+  const DATA: Record<string, Record<string, Record<string, unknown>[]>> = {
+    'b-gn': {
+      customers: [
+        { id: 'c1', name: '비밀고객일', birth_date: y(25) }, { id: 'c2', name: '비밀고객이', birth_date: y(34) }, { id: 'c3', name: '비밀고객삼' },
+      ],
+      consultations: [
+        { id: 's1', customer_id: 'c1', customer_name: '비밀고객일', concerns: ['여드름', '모공'], skin_type_result: '지성', homecare_sets: ['피지조절 케어세트'] },
+        { id: 's2', customer_id: 'c2', concerns: ['기미'], recommended_solution: '진행\n\n■ 추천 홈케어\n[기미/잡티 케어세트] 설명' }, // 12-08 이전 꼴 — 글에서 살린다
+      ],
+      treatment_logs: [
+        { id: 't1', customer_id: 'c1', program_name: '아르케RX', skin_condition: '건조, 트러블' },
+        { id: 't2', customer_id: 'c1', program_name: '아르케RX', skin_condition: '건조' },
+        { id: 't3', customer_id: 'c2', program_name: '미백관리' },
+      ],
+      customer_programs: [{ id: 'p1', customer_id: 'c1', program_name: '아르케RX' }],
+    },
+    'b-pg': {
+      customers: [{ id: 'c1', birth_date: y(25) }],
+      consultations: [{ id: 's1', customer_id: 'c1', concerns: ['여드름'], homecare_sets: ['피지조절 케어세트'] }],
+      treatment_logs: [{ id: 't1', customer_id: 'c1', program_name: '수분관리', skin_condition: '건조' }],
+      customer_programs: [],
+    },
+  };
+  const read: string[] = [];
+  await page.route(`${API}/api/admin/data/**`, route => {
+    const [, , , , branchId, collection] = new URL(route.request().url()).pathname.split('/');
+    read.push(`${branchId}/${collection}`);
+    const rows = (DATA[branchId]?.[collection] ?? []).map(d => ({ id: String(d.id), updatedAt: '2026-12-08T00:00:00.000Z', data: d }));
+    return json(route, { total: rows.length, rows });
+  });
+
+  await adminLogin(page);
+  await expect(page).toHaveURL(/\/admin\/dashboard/, { timeout: 15_000 });
+  await page.getByRole('link', { name: '고객 인사이트' }).click();
+  const root = page.getByTestId('customer-insights');
+  await expect(root.getByTestId('insights-summary')).toContainText('고객4', { timeout: 15_000 });
+  expect(read.some(r => r.startsWith('b-pending/')), '승인 대기 지점은 읽지 않는다').toBe(false);
+
+  // 전체: 고민 여드름 2, 홈케어 피지조절 2 + 기미/잡티 1(글에서 살림), 20대 2명
+  await expect(root.getByRole('region', { name: '피부 고민 (상담)' })).toContainText('여드름2건');
+  await expect(root.getByRole('region', { name: '많이 추천된 홈케어' })).toContainText('피지조절 케어세트2건');
+  await expect(root.getByRole('region', { name: '많이 추천된 홈케어' })).toContainText('기미/잡티 케어세트1건');
+  await expect(root.getByRole('region', { name: '피부 증상 (시술 기록의 피부 상태)' })).toContainText('건조3건');
+  const byAge = root.getByTestId('insights-by-age');
+  await expect(byAge.getByRole('row', { name: /^20대/ })).toContainText('2명');
+  await expect(byAge.getByRole('row', { name: /^20대/ })).toContainText('아르케RX 2 · 수분관리 1');
+  await expect(byAge.getByRole('row', { name: /^20대/ })).toContainText('피지조절 케어세트 2');
+  await expect(byAge.getByRole('row', { name: /^30대/ })).toContainText('기미/잡티 케어세트 1');
+  await expect(byAge.getByRole('row', { name: /^미입력/ })).toContainText('1명');
+  await expect(root).not.toContainText('비밀고객'); // 이름은 집계에 나오지 않는다
+
+  // 지역: 경기 = 판교점만
+  const scope = root.getByTestId('insights-scope');
+  await scope.selectOption({ label: '경기 (1곳)' });
+  await expect(root.getByTestId('insights-summary')).toContainText('고객1');
+  await expect(root.getByRole('region', { name: '많이 받은 시술 프로그램' })).toContainText('수분관리1회');
+  await expect(root.getByRole('region', { name: '많이 받은 시술 프로그램' })).not.toContainText('아르케RX');
+  // 지점: 강남점
+  await scope.selectOption({ label: '강남점' });
+  await expect(root.getByTestId('insights-summary')).toContainText('고객3');
+  await expect(root.getByRole('region', { name: '많이 팔린 회차권' })).toContainText('아르케RX1건');
+
+  const unexpected = [...new Set(unmocked)].filter(p => !p.startsWith('/api/data/') && p !== '/api/ai/status');
+  expect(unexpected, '흉내 내지 않은 서버 경로').toEqual([]);
+});

@@ -49,6 +49,8 @@ function toDbConsultation(c: Partial<Consultation>): Record<string, any> {
   if (c.managerNote !== undefined) db.manager_note = c.managerNote;
   if (c.recommendedSolution !== undefined) db.recommended_solution = c.recommendedSolution;
   if (c.recommendedProducts !== undefined) db.recommended_products = c.recommendedProducts;
+  if (c.homecareProblems !== undefined) db.homecare_problems = c.homecareProblems;
+  if (c.homecareSets !== undefined) db.homecare_sets = c.homecareSets;
   if (c.nextConsultDate !== undefined) db.next_consult_date = c.nextConsultDate;
   if (c.photos !== undefined) db.photos = c.photos;
   // created_at 미포함 시 NAS 왕복(fromDbConsultation의 now() 폴백)마다 생성일이
@@ -72,6 +74,8 @@ function fromDbConsultation(row: Record<string, any>): Consultation {
     managerNote: row.manager_note,
     recommendedSolution: row.recommended_solution,
     recommendedProducts: row.recommended_products || [],
+    homecareProblems: Array.isArray(row.homecare_problems) ? row.homecare_problems : undefined,
+    homecareSets: Array.isArray(row.homecare_sets) ? row.homecare_sets : undefined,
     nextConsultDate: row.next_consult_date,
     photos: row.photos || [],
     createdAt: row.created_at || now(),

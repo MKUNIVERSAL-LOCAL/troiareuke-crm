@@ -418,6 +418,10 @@ export interface Consultation {
   recommendedSolution?: string;
   /** 추천 제품/프로그램명 */
   recommendedProducts: string[];
+  /** 홈케어 추천용으로 체크한 피부 문제 (12-08 — 본사 집계용으로 저장, 그 전 상담은 없음) */
+  homecareProblems?: string[];
+  /** 저장 시점에 추천된 홈케어 세트 이름 (homecareProblems 에서 파생, 세트 목록이 바뀌어도 당시 추천을 남긴다) */
+  homecareSets?: string[];
   /** 다음 상담/관리 권고일 */
   nextConsultDate?: string;
   /** 서버 스키마 호환용 — 실제 상담 사진은 photoStore의 consult:<id> 키에 있고 이 배열은 늘 비어 있다 */
