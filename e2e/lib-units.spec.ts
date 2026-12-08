@@ -74,7 +74,7 @@ import { setupChecks, setupCompletionPct, utilizationPct, activityLevel, pilotSu
 import { matchesSegment, validateSegment, describeSegment, isEmptyCondition, type CustomerFacts } from '../src/lib/segmentFilterRule';
 import { requestOtp, verifyOtp, isValidOtpCode, portalSummaryOf, EMPTY_OTP, OTP_TTL_MS, OTP_RESEND_GAP_MS, OTP_LOCK_MS, PORTAL_SESSION_MS, type OtpState } from '../src/lib/portalRule';
 import { duplicateCandidates, normalizeName, type DupInput } from '../src/lib/duplicateRule';
-import { decideOverlap } from '../src/lib/reservationPolicyRule';
+import { decideOverlap, noShowPassModeOf } from '../src/lib/reservationPolicyRule';
 import { isQuietHours, nextAllowedTime, isValidOptOutNumber, decorateAdMessage, canReceiveAd, checkAdSend, type ConsentState } from '../src/lib/adComplianceRule';
 import { consentFromTags, tagsWithConsent, isConsentTag, mergeGeneralTags, isConsentDateTag } from '../src/lib/consentRule';
 import { idempotencyKey, renderCampaignContent, selectCandidates, validateCampaign, describeTrigger, TRIGGER_LABELS } from '../src/lib/campaignRule';
@@ -1262,6 +1262,12 @@ test('예약 정책 — 겹침 판정: 정책 켬이면 막고, 꺼짐이면 확
   expect(decideOverlap({ blockOverlap: true }, true)).toBe('block');
   expect(decideOverlap({ blockOverlap: false }, true)).toBe('confirm');
   expect(decideOverlap({ blockOverlap: true }, false)).toBe('allow');
+  // 노쇼 때 회차권 (12-08) — 기본·깨진 값은 '매번 묻기'(조용히 깎거나 조용히 넘기지 않는다)
+  expect(noShowPassModeOf(undefined)).toBe('ask');
+  expect(noShowPassModeOf({ blockOverlap: false })).toBe('ask');
+  expect(noShowPassModeOf({ blockOverlap: false, noShowPass: 'deduct' })).toBe('deduct');
+  expect(noShowPassModeOf({ blockOverlap: false, noShowPass: 'keep' })).toBe('keep');
+  expect(noShowPassModeOf({ blockOverlap: false, noShowPass: 'x' as never })).toBe('ask');
 });
 
 test('대기 요청 안내 — 같은 날 처리 전 요청만, 취소된 시각과 가까운 순, 문장은 건수·시각만 (185)', () => {

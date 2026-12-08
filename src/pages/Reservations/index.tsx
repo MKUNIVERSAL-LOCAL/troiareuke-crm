@@ -39,6 +39,7 @@ import { nextAvailable } from '../../lib/availabilityRule';
 import { dayWindow, checkStaffWindow, offRanges, describeWindow, dayKeyOf } from '../../lib/staffScheduleRule';
 import { getReservationPolicy } from '../../lib/reservationPolicy';
 import { decideOverlap } from '../../lib/reservationPolicyRule';
+import { handleNoShowPass, returnNoShowDeduction } from '../../lib/noShowPass'; // 노쇼 때 회차권 (12-08)
 import { getStaffSchedule } from '../../lib/staffScheduleStore';
 import { activeResources, allResources, resourceAssignments, resourceOf, assignResource } from '../../lib/resourceStore';
 import { freeResources, resourceConflicts, RESOURCE_KIND_LABEL } from '../../lib/resourceRule';
@@ -202,6 +203,12 @@ export default function Reservations() {
   // 고객 상세 [예약 추가](?customer=) 프리필 — 1회 캡처 후 URL을 비워 수동 열기·뒤로가기에 다시 붙지 않게 (리뷰 2026-11-17)
   const [newCustomerId, setNewCustomerId] = useState<string | undefined>(undefined);
   const [newDate, setNewDate] = useState<string | undefined>(undefined); // 시술 기록 "다음 방문 권장" → 그 날짜로 예약 (2026-11-18)
+  // 시간표의 빈 시간을 눌러 바로 예약 (오너 2026-12-08) — 날짜·시작 시간·(직원별 보기면) 담당자를 채워 연다
+  const [newStartTime, setNewStartTime] = useState<string | undefined>(undefined);
+  const [newStaffId, setNewStaffId] = useState<string | undefined>(undefined);
+  const addAt = (date: string, time: string, staffId?: string) => {
+    setNewDate(date); setNewStartTime(time); setNewStaffId(staffId); setShowAddModal(true);
+  };
   useEffect(() => {
     if (searchParams.get('new') !== '1') return;
     setNewCustomerId(searchParams.get('customer') ?? undefined);
@@ -748,10 +755,10 @@ export default function Reservations() {
           />
         )}
         {viewMode === 'week' && (
-          <WeekView weekDays={weekDays} reservations={weekReservations} staffList={staffList} onSelect={setSelectedReservation} googleEvents={googleEvents} />
+          <WeekView weekDays={weekDays} reservations={weekReservations} staffList={staffList} onSelect={setSelectedReservation} googleEvents={googleEvents} onAddAt={addAt} />
         )}
         {viewMode === 'day' && (
-          <DayView date={currentDate} reservations={dayReservations} staffList={staffList} onSelect={setSelectedReservation} googleEvents={googleEvents} />
+          <DayView date={currentDate} reservations={dayReservations} staffList={staffList} onSelect={setSelectedReservation} googleEvents={googleEvents} onAddAt={addAt} />
         )}
         {viewMode === 'list' && (
           <ListView reservations={filteredReservations} onSelect={setSelectedReservation} googleEvents={googleEvents} filterKey={`${staffFilter}|${statusFilter}|${normalizedSearch}`} />
@@ -762,12 +769,13 @@ export default function Reservations() {
         <AddReservationModal
           initialCustomerId={newCustomerId}
           initialDate={newDate}
-          initialStartTime={fromRequest?.req.startTime}
+          initialStartTime={fromRequest?.req.startTime ?? newStartTime}
+          initialStaffId={newStaffId}
           initialServiceId={fromRequest?.req.serviceId}
           initialMemo={fromRequest?.req.memo}
           initialSource={fromRequest ? CHANNEL_SOURCE[fromRequest.req.channel] : undefined}
-          onClose={() => { setShowAddModal(false); setNewCustomerId(undefined); setNewDate(undefined); cancelFromRequest(); }}
-          onSave={() => { setNewCustomerId(undefined); setNewDate(undefined); handleSaveReservation(); }}
+          onClose={() => { setShowAddModal(false); setNewCustomerId(undefined); setNewDate(undefined); setNewStartTime(undefined); setNewStaffId(undefined); cancelFromRequest(); }}
+          onSave={() => { setNewCustomerId(undefined); setNewDate(undefined); setNewStartTime(undefined); setNewStaffId(undefined); handleSaveReservation(); }}
           onSaved={id => { if (fromRequest) { const reqId = fromRequest.req.id; setFromRequest(null); void acceptRequest(reqId, id).then(refreshRequestCount, () => notify.error('예약은 저장했지만 요청을 처리됨으로 바꾸지 못했습니다. 요청함에서 다시 확인해주세요.')); } }}
         />
       )}
@@ -895,7 +903,38 @@ function MonthView({ month, reservations, staffList, googleEvents = [], onSelect
   );
 }
 
-function WeekView({ weekDays, reservations, staffList, onSelect, googleEvents = [] }: {
+/**
+ * 시간표 빈 칸 → 그 시각으로 예약 추가 (오너 2026-12-08). 한 시간 칸을 :00·:30 두 칸으로 나눈다.
+ * 예약 블록(z-10)이 위에 있으므로 블록을 누르면 상세, 빈 곳을 누르면 추가. Tab 순서에는 넣지 않는다(칸이 수백 개 —
+ * 키보드는 머리글의 [예약 추가]로 같은 일을 한다).
+ */
+function SlotAddButtons({ date, hour, staffId, staffName, onAddAt }: {
+  date: string; hour: string; staffId?: string; staffName?: string;
+  onAddAt: (date: string, time: string, staffId?: string) => void;
+}) {
+  const half = hour.replace(/:\d{2}$/, ':30');
+  return (
+    <>
+      {[hour, half].map((t, i) => (
+        <button
+          key={t}
+          type="button"
+          tabIndex={-1}
+          data-testid="slot-add"
+          data-slot={`${date} ${t}${staffId ? ` ${staffId}` : ''}`}
+          aria-label={`${date} ${t}${staffName ? ` ${staffName}` : ''} 새 예약`} // '예약 추가' 를 이름에 넣으면 머리글 [예약 추가] 와 섞인다(스모크 실사고)
+          onClick={() => onAddAt(date, t, staffId)}
+          className={clsx('group absolute inset-x-0 h-1/2 z-0 flex items-center justify-center hover:bg-primary-50 transition-colors', i === 0 ? 'top-0' : 'bottom-0')}
+        >
+          <span className="opacity-0 group-hover:opacity-100 text-xs font-semibold text-primary-700">+ {t}</span>
+        </button>
+      ))}
+    </>
+  );
+}
+
+function WeekView({ weekDays, reservations, staffList, onSelect, googleEvents = [], onAddAt }: {
+  onAddAt: (date: string, time: string, staffId?: string) => void;
   weekDays: Date[];
   reservations: Reservation[];
   staffList: Staff[];
@@ -969,6 +1008,7 @@ function WeekView({ weekDays, reservations, staffList, onSelect, googleEvents = 
                     'border-r border-gray-50 last:border-r-0 relative',
                     isToday && 'bg-primary-50/40'
                   )}>
+                    <SlotAddButtons date={format(day, 'yyyy-MM-dd')} hour={time} onAddAt={onAddAt} />
                     {slotEvents.map(ev => {
                       if (ev.item.kind === 'reservation') {
                         const r = ev.item.r;
@@ -1029,9 +1069,10 @@ function WeekView({ weekDays, reservations, staffList, onSelect, googleEvents = 
 }
 
 /** 일간 — 직원별 열 (141, GAP R-2·R-4): 열마다 그 직원의 예약만, 근무표의 근무 밖(회색)·휴게(노랑)는 음영. 재직 직원 + 그날 예약이 있는 퇴사 직원 */
-function StaffColumnsDay({ date, dayReservations, dayGoogleEvents, staffList, gridRange, timeSlots, onSelect }: {
+function StaffColumnsDay({ date, dayReservations, dayGoogleEvents, staffList, gridRange, timeSlots, onSelect, onAddAt }: {
   date: Date; dayReservations: Reservation[]; dayGoogleEvents: GoogleEventLike[]; staffList: Staff[];
   gridRange: { startMin: number; endMin: number }; timeSlots: string[]; onSelect: (r: Reservation) => void;
+  onAddAt: (date: string, time: string, staffId?: string) => void;
 }) {
   const ROW_H = 60;
   const dayKey = dayKeyOf(date);
@@ -1082,6 +1123,7 @@ function StaffColumnsDay({ date, dayReservations, dayGoogleEvents, staffList, gr
             {columns.map(c => (
               <div key={c.staff.id} className="relative border-r border-gray-100 last:border-r-0">
                 {shadeIn(c.shade, slotStartMin)}
+                <SlotAddButtons date={format(date, 'yyyy-MM-dd')} hour={time} staffId={c.staff.id} staffName={c.staff.name} onAddAt={onAddAt} />
                 {c.events.filter(ev => ev.startMin >= slotStartMin && ev.startMin < slotStartMin + 60).map(ev => {
                   const r = ev.item;
                   const tall = ev.endMin - ev.startMin >= 90;
@@ -1131,7 +1173,8 @@ function StaffColumnsDay({ date, dayReservations, dayGoogleEvents, staffList, gr
   );
 }
 
-function DayView({ date, reservations, staffList, onSelect, googleEvents = [] }: {
+function DayView({ date, reservations, staffList, onSelect, googleEvents = [], onAddAt }: {
+  onAddAt: (date: string, time: string, staffId?: string) => void;
   date: Date;
   reservations: Reservation[];
   staffList: Staff[];
@@ -1182,7 +1225,7 @@ function DayView({ date, reservations, staffList, onSelect, googleEvents = [] }:
         </div>
       </div>
       {byStaff ? (
-        <StaffColumnsDay date={date} dayReservations={dayReservations} dayGoogleEvents={dayGoogleEvents} staffList={staffList} gridRange={gridRange} timeSlots={timeSlots} onSelect={onSelect} />
+        <StaffColumnsDay date={date} dayReservations={dayReservations} dayGoogleEvents={dayGoogleEvents} staffList={staffList} gridRange={gridRange} timeSlots={timeSlots} onSelect={onSelect} onAddAt={onAddAt} />
       ) : (
       <div className="overflow-y-auto max-h-[600px] outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-600" role="region" aria-label="시간표" tabIndex={0}>{/* 예약 블록은 관리시간에 비례한 높이로 표시 (1시간=1칸, 2시간=2칸) */}
         {timeSlots.map(time => {
@@ -1196,6 +1239,7 @@ function DayView({ date, reservations, staffList, onSelect, googleEvents = [] }:
                 {time}
               </div>
               <div className="flex-1 relative">
+                <SlotAddButtons date={dateKey} hour={time} onAddAt={onAddAt} />
                 {slotEvents.map(ev => {
                   if (ev.item.kind === 'reservation') {
                     const r = ev.item.r;
@@ -1333,8 +1377,10 @@ function ListView({ reservations, onSelect, googleEvents = [], filterKey }: { re
   );
 }
 
-function AddReservationModal({ reservation: editing, initialCustomerId, initialDate, initialStartTime, initialServiceId, initialMemo, initialSource, onClose, onSave, onSaved }: {
+function AddReservationModal({ reservation: editing, initialCustomerId, initialDate, initialStartTime, initialStaffId, initialServiceId, initialMemo, initialSource, onClose, onSave, onSaved }: {
   reservation?: Reservation | null; initialCustomerId?: string; initialDate?: string;
+  /** 시간표 빈 칸(직원별 보기)에서 연 담당자 (12-08) */
+  initialStaffId?: string;
   /** 예약 요청함에서 넘어온 프리필 (143) */
   initialStartTime?: string; initialServiceId?: string; initialMemo?: string; initialSource?: Reservation['source'];
   onClose: () => void; onSave: () => void;
@@ -1353,7 +1399,7 @@ function AddReservationModal({ reservation: editing, initialCustomerId, initialD
   // 고객 상세 [예약 추가](?customer=)에서 왔으면 그 고객을 미리 선택 (2026-11-17)
   const [customerId, setCustomerId] = useState(editing?.customerId ?? (initialCustomerId && customers.some(c => c.id === initialCustomerId) ? initialCustomerId : ''));
   // 입력 속도: 직원이 한 명이면 그 직원, 아니면 로그인한 직원 본인; 시술이 하나면 그 시술; 오늘이면 지금 이후 첫 시간대 (입력 속도 감사 2026-11-18)
-  const [staffId, setStaffId] = useState(editing?.staffId ?? (staffList.length === 1 ? staffList[0].id : (staffList.find(s => s.name === authUser?.name)?.id ?? '')));
+  const [staffId, setStaffId] = useState(editing?.staffId ?? (initialStaffId && staffList.some(s => s.id === initialStaffId) ? initialStaffId : null) ?? (staffList.length === 1 ? staffList[0].id : (staffList.find(s => s.name === authUser?.name)?.id ?? '')));
   // 베드·룸 자원 — 신규는 자동 배정, 수정은 이미 붙은 자원(없으면 배정 안 함) (142, GAP R-5)
   const resources = useMemo(() => {
     const act = activeResources();
@@ -1775,7 +1821,8 @@ function ReservationDetailModal({ reservation: r, onClose, onUpdate, onDelete, o
         .then(ev => rememberGcalEvent(r.id, ev.id))
         .catch(() => notify('예약은 되돌렸지만 Google 캘린더 일정은 다시 만들지 못했습니다. 캘린더에서 직접 추가해주세요.'));
     }
-    notify.success('예약확정 상태로 되돌렸습니다. 시술 기록·결제는 바뀌지 않았습니다.');
+    const returned = returnNoShowDeduction(r.id, user?.name);
+    notify.success(`예약확정 상태로 되돌렸습니다. 시술 기록·결제는 바뀌지 않았습니다.${returned ? ` 노쇼로 차감한 ${returned} 1회를 돌려놓았습니다.` : ''}`);
     onUpdate();
   };
   const handleNoShow = async () => {
@@ -1788,7 +1835,8 @@ function ReservationDetailModal({ reservation: r, onClose, onUpdate, onDelete, o
       if (lost) notify.error(lost);
     }
     cleanupGcalEvent(r.id);
-    notify.info('노쇼로 기록했습니다. 고객 상세에 노쇼 횟수가 표시됩니다.');
+    const deducted = okNoShow ? await handleNoShowPass(r, user?.name) : null; // 설정 > 예약 정책 > 노쇼 때 회차권 (12-08)
+    notify.info(`노쇼로 기록했습니다. 고객 상세에 노쇼 횟수가 표시됩니다.${deducted ? ` ${deducted} 1회를 차감했습니다.` : ''}`);
     onUpdate();
   };
 
@@ -1796,6 +1844,7 @@ function ReservationDetailModal({ reservation: r, onClose, onUpdate, onDelete, o
 
   const handleComplete = () => {
     const okComplete = ReservationStore.updateStatus(r.id, 'completed');
+    if (okComplete && r.status === 'noshow') { const back = returnNoShowDeduction(r.id, user?.name); if (back) notify.info(`노쇼로 차감한 ${back} 1회를 돌려놓았습니다. 실제 방문이면 시술 기록으로 차감하세요.`); }
     if (okComplete) logReservationStatus(r.id, r.status, 'completed', user?.name);
     saveReason(r.id, 'cancelled', ''); // 완료된 예약에 취소·노쇼 사유가 남으면 집계·상세가 서로 다른 말을 한다 (246 리뷰 M-3)
     healProgramSessionsWhenReady(r.customerId); // 회차권 사용 회차도 기록 기준으로 (16차 #H2)

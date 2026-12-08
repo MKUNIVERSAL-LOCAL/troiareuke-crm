@@ -246,6 +246,8 @@ export interface ShopPreferences {
   savedSegments?: SavedSegment[];
   /** 예약 정책 — 겹침 하드 블록 등(기본 꺼짐) (173, GAP R-3) */
   reservationPolicy?: ReservationPolicy;
+  /** 노쇼로 회차를 깎은 예약 id → 회차권 id (12-08). [예약 복구]·[완료처리] 때 그 회차권에 1회를 돌려준다 */
+  noShowDeductions?: Record<string, string>;
   /** 자주 쓰는 메모 문구 — 시술 기록 메모에 눌러 넣는다. 20개·40자 (251) */
   memoPresets?: string[];
   /** 고객 id → 연락 결과·미루기 기한. 할 일 목록이 매일 같은 고객을 띄우던 것을 끊는다 (249) */
