@@ -39,6 +39,7 @@ import ResourcesCard from '../../components/settings/ResourcesCard';
 import AiServiceCard from '../../components/settings/AiServiceCard';
 import AdOptOutCard from '../../components/settings/AdOptOutCard';
 import ReservationPolicyCard from '../../components/settings/ReservationPolicyCard';
+import KakaoChannelCard from '../../components/settings/KakaoChannelCard';
 import AppLockCard from '../../components/settings/AppLockCard';
 import RevisitCycleCard from '../../components/settings/RevisitCycleCard';
 import RetentionPolicyCard from '../../components/settings/RetentionPolicyCard';
@@ -583,11 +584,6 @@ export default function Settings() {
     notify.success('네이버 예약 연동 설정을 저장했습니다.');
   };
 
-  const handleKakaoSave = async () => {
-    await syncBeforeSave(); // (16차 #H1)
-    SettingsStore.save({ kakao: settings.kakao });
-    notify.success('카카오 연동 설정을 저장했습니다.');
-  };
 
   const handleSmsSave = async () => {
     await syncBeforeSave(); // (16차 #H1)
@@ -1026,77 +1022,9 @@ export default function Settings() {
                   </div>
                 </SettingCard>
 
-                {/* Kakao */}
-                <SettingCard title="카카오 연동">
-                  <div className="space-y-4">
-                    <div className="flex items-center gap-3 p-4 rounded-xl border bg-gray-50 border-gray-200">
-                      <div className="w-10 h-10 rounded-xl flex items-center justify-center text-white text-lg font-bold bg-gray-500">
-                        K
-                      </div>
-                      <div className="flex-1">
-                        <div className="flex items-center gap-2">
-                          <p className="text-sm font-bold text-gray-900">카카오 채널</p>
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium bg-amber-100 text-amber-700 rounded-full">
-                            <AlertCircle size={11} /> 준비 중
-                          </span>
-                        </div>
-                        <p className="text-xs text-gray-400 mt-0.5">출시 시 안내해 드립니다</p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-3 p-4 rounded-xl border bg-gray-50 border-gray-200">
-                      <div className="w-10 h-10 rounded-xl flex items-center justify-center text-white text-lg font-bold bg-gray-500">
-                        K
-                      </div>
-                      <div className="flex-1">
-                        <div className="flex items-center gap-2">
-                          <p className="text-sm font-bold text-gray-900">카카오 오픈채팅</p>
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 text-xs font-medium bg-amber-100 text-amber-700 rounded-full">
-                            <AlertCircle size={11} /> 준비 중
-                          </span>
-                        </div>
-                        <p className="text-xs text-gray-400 mt-0.5">출시 시 안내해 드립니다</p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-start gap-2 p-3 bg-amber-50 border border-amber-100 rounded-xl text-xs text-amber-700">
-                      <AlertCircle size={14} className="flex-shrink-0 mt-0.5" />
-                      <span>카카오 채널·오픈채팅 연동은 준비 중입니다. 아래 ID/URL을 미리 입력해두면 연동이 열릴 때 자동 적용됩니다.</span>
-                    </div>
-
-                    <FormRow label="카카오 채널 ID">
-                      <input
-                        type="text"
-                        value={settings.kakao.channelId || ''}
-                        onChange={e => setSettings(prev => ({
-                          ...prev,
-                          kakao: { ...prev.kakao, channelId: e.target.value },
-                        }))}
-                        className="form-input"
-                        placeholder="연동 시 사용할 채널 ID 미리 입력"
-                      />
-                    </FormRow>
-                    <FormRow label="오픈채팅 URL">
-                      <input
-                        type="text"
-                        value={settings.kakao.openchatUrl || ''}
-                        onChange={e => setSettings(prev => ({
-                          ...prev,
-                          kakao: { ...prev.kakao, openchatUrl: e.target.value },
-                        }))}
-                        className="form-input"
-                        placeholder="연동 시 사용할 오픈채팅 URL 미리 입력"
-                      />
-                    </FormRow>
-                    <div className="pt-2">
-                      <button
-                        onClick={handleKakaoSave}
-                        className="px-6 py-2 text-sm font-medium bg-[#1a3a8f] text-white rounded-xl hover:bg-[#15306e] transition-colors"
-                      >
-                        저장하기
-                      </button>
-                    </div>
-                  </div>
+                {/* Kakao — 지점 카카오톡 채널 연동 (12-08) */}
+                <SettingCard title="카카오톡 채널 연동">
+                  <KakaoChannelCard beforeSave={syncBeforeSave} />
                 </SettingCard>
 
                 {/* Google Calendar */}

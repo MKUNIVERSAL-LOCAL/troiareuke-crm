@@ -127,9 +127,17 @@ export interface NaverBookingSettings {
 }
 
 export interface KakaoSettings {
+  /** 카카오 발송 경로가 실제로 열렸는지 — 서버 발송 계약(알림톡·브랜드메시지) 뒤에만 true. 채널 정보를 적는 것만으로는 켜지지 않는다 */
   channelConnected: boolean;
+  /** 검색용 아이디(@xxx) */
   channelId?: string;
   channelName?: string;
+  /** 채널 홈 주소 https://pf.kakao.com/_xxxx (12-08 지점 채널 연동) */
+  channelUrl?: string;
+  /** 발송 업체에 채널을 등록하고 받은 발신 프로필 키 — 본사 발송 계약 뒤 이 채널로 보낸다 (12-08) */
+  senderKey?: string;
+  /** 채널 주소를 처음 연동한 시각 */
+  linkedAt?: string;
   openchatConnected: boolean;
   openchatUrl?: string;
 }

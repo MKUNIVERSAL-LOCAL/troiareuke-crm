@@ -7,6 +7,7 @@ import { normalizePhone } from '../../lib/inputRules';
 import { notify } from '../../lib/notify';
 import { useDataRefreshed } from '../../hooks/useDataRefreshed';
 import { smsBytes, SMS_BYTE_LIMIT, LMS_BYTE_LIMIT, MESSAGE_UNIT_COST } from '../../lib/smsBytes';
+import { channelLinkLine, normalizeOpenchatUrl, kakaoChannelStage } from '../../lib/kakaoChannelRule'; // 지점 카카오톡 채널 연동 (12-08)
 import { formatDateTime, parseISODate, todayISO, formatPrice } from '../../lib/format';
 import { daysBetween } from '../../lib/revisitRule';
 import { useSearchParams } from 'react-router-dom';
@@ -204,7 +205,13 @@ export default function Messaging() {
         {/* Connection Status — 실제 발송 경로 기준 (설정값 장식 아님). 칩은 포커스 가능한 자식이 없어 가로 스크롤 대신 줄바꿈(axe, 2026-11-18); 아래 탭·카테고리 스트립은 버튼이라 스크롤 유지 */}
         <div className="flex gap-2 mb-6 flex-wrap">
           <StatusChip label="발송 서버" connected={messagingLive} />
-          <StatusChip label="카카오 채널" connected={!!settings.kakao?.channelConnected} />
+          {settings.kakao?.channelConnected
+            ? <StatusChip label="카카오 채널 발송" connected />
+            : kakaoChannelStage(settings.kakao) !== 'none'
+              ? <div data-testid="kakao-channel-chip" className="flex-shrink-0 whitespace-nowrap flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-medium bg-yellow-50 border-yellow-200 text-gray-800">
+                  <span className="w-1.5 h-1.5 rounded-full bg-yellow-500"></span>카카오 채널 {settings.kakao?.channelId || settings.kakao?.channelName || ''} 연동됨 · 발송은 문자
+                </div>
+              : <StatusChip label="카카오 채널" connected={false} />}
           <StatusChip label="카카오 오픈채팅" connected={!!settings.kakao?.openchatConnected} />
         </div>
 
@@ -862,6 +869,9 @@ function HistoryPanel({ reloadKey, onSend, customerId, onClearCustomer, initialS
 function SendMessageModal({ onClose, initialTemplate, initialSegment, initialCustomerId, resendSource, onSent }: { onClose: () => void; initialTemplate: string | null; initialSegment?: Segment; initialCustomerId?: string | null; resendSource?: MessageHistory | null; onSent: () => void }) {
   const { user: authUser } = useAuth(); // 수신 대상 미리보기 전화번호 마스킹 기준 (13차 #M12)
   const kakaoSettings = SettingsStore.get().kakao;
+  const channelLine = channelLinkLine(kakaoSettings);
+  const openchatUrl = normalizeOpenchatUrl(kakaoSettings?.openchatUrl);
+  const openchatLine = openchatUrl ? `오픈채팅 참여하기: ${openchatUrl}` : null;
   // 다시 보내기는 원본 유형 — 카카오 채널이 끊겼으면 문자로 내린다(끊긴 유형이 선택된 모양으로 그려지던 것: 210, 207 리뷰 L-1)
   const [msgType, setMsgType] = useState<MessageType>(() => {
     if (!resendSource) return 'sms';
@@ -1233,6 +1243,27 @@ function SendMessageModal({ onClose, initialTemplate, initialSegment, initialCus
             />
             {msgType === 'sms' && (
               <p className="text-xs text-gray-400 mt-1">SMS는 90바이트(한글 약 45자)까지 — 넘으면 자동으로 LMS로 발송됩니다</p>
+            )}
+            {/* 지점 카카오톡 채널 연동(12-08) — 채널 추가·오픈채팅 주소를 본문 끝에 넣는다. 이미 들어 있으면 다시 넣지 않는다 */}
+            {(channelLine || openchatLine) && (
+              <div className="flex flex-wrap gap-2 mt-2">
+                {channelLine && (
+                  <button type="button" data-testid="insert-kakao-channel"
+                    disabled={content.includes(channelLine)}
+                    onClick={() => setContent(c => (c.trim() ? `${c.replace(/\s+$/, '')}\n${channelLine}` : channelLine))}
+                    className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-yellow-100 text-gray-900 border border-yellow-300 hover:bg-yellow-200 disabled:opacity-50">
+                    {content.includes(channelLine) ? '카카오 채널 링크 들어감' : '+ 카카오 채널 링크 넣기'}
+                  </button>
+                )}
+                {openchatLine && (
+                  <button type="button" data-testid="insert-kakao-openchat"
+                    disabled={content.includes(openchatLine)}
+                    onClick={() => setContent(c => (c.trim() ? `${c.replace(/\s+$/, '')}\n${openchatLine}` : openchatLine))}
+                    className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-yellow-100 text-gray-900 border border-yellow-300 hover:bg-yellow-200 disabled:opacity-50">
+                    {content.includes(openchatLine) ? '오픈채팅 링크 들어감' : '+ 오픈채팅 링크 넣기'}
+                  </button>
+                )}
+              </div>
             )}
           </div>
 

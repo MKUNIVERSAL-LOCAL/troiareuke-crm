@@ -19,6 +19,7 @@ import { sanitizeStorageSnapshot, backupTableShape } from '../src/lib/backupSani
 import { computeRevisitDue, daysBetween, addDays, toISO } from '../src/lib/revisitRule';
 import { nextBirthday } from '../src/lib/birthdayRule';
 import { regionOf, ageBucketOf, splitSymptoms, homecareFromSolution, summarizeInsights, insightsCsv } from '../src/lib/customerInsightsRule';
+import { normalizeSearchId, isValidSearchId, normalizeChannelUrl, normalizeOpenchatUrl, isValidSenderKey, kakaoChannelStage, channelFriendUrl, validateKakaoForm, channelLinkLine } from '../src/lib/kakaoChannelRule';
 import { summarizeDailyClose, formatDailyCloseMessage } from '../src/lib/dailyCloseSummary';
 import { tagRefund, refundedOn, memoWithoutRefundTag } from '../src/lib/refundDate';
 import { statsFor } from '../src/lib/customerStatsRule';
@@ -3345,4 +3346,46 @@ test('고객 인사이트 집계 규칙 (12-08) — 시·도, 만 나이 연령�
   expect([s2.consultations, s2.treatments, s2.passSales, s2.concerns.length]).toEqual([1, 0, 0, 0]);
   const csv2 = insightsCsv('=HYPERLINK(1)', s2);
   expect(csv2).toContain("'=HYPERLINK(1)");
+});
+
+test('카카오톡 채널 연동 규칙 (12-08) — 주소·아이디 정리, 단계, 입력 검사', () => {
+  expect(normalizeSearchId(' troia gn ')).toBe('@troiagn');
+  expect(normalizeSearchId('@트로이')).toBe('@트로이');
+  expect(normalizeSearchId('')).toBe('');
+  expect(isValidSearchId('@troia_gn')).toBe(true);
+  expect(isValidSearchId('@')).toBe(false);
+  expect(isValidSearchId('@has space')).toBe(false);
+
+  expect(normalizeChannelUrl('pf.kakao.com/_AbC123')).toBe('https://pf.kakao.com/_AbC123');
+  expect(normalizeChannelUrl('http://pf.kakao.com/_AbC123/friend')).toBe('https://pf.kakao.com/_AbC123');
+  expect(normalizeChannelUrl('https://pf.kakao.com/_AbC123/chat/')).toBe('https://pf.kakao.com/_AbC123');
+  expect(normalizeChannelUrl('https://pf.kakao.com/AbC123')).toBeNull(); // 밑줄 없는 꼴은 채널 주소가 아니다
+  expect(normalizeChannelUrl('https://evil.example/pf.kakao.com/_x1')).toBeNull();
+  expect(normalizeChannelUrl('')).toBeNull();
+  expect(normalizeOpenchatUrl('open.kakao.com/o/gXyZ1234')).toBe('https://open.kakao.com/o/gXyZ1234');
+  expect(normalizeOpenchatUrl('https://open.kakao.com/me/abc')).toBeNull();
+
+  expect(isValidSenderKey('a'.repeat(40))).toBe(true);
+  expect(isValidSenderKey('short')).toBe(false);
+
+  const base = { channelConnected: false, openchatConnected: false };
+  expect(kakaoChannelStage(undefined)).toBe('none');
+  expect(kakaoChannelStage({ ...base, channelUrl: 'https://pf.kakao.com/_A1' })).toBe('linked');
+  expect(kakaoChannelStage({ ...base, channelUrl: 'https://pf.kakao.com/_A1', senderKey: 'k'.repeat(30) })).toBe('sender');
+  expect(kakaoChannelStage({ ...base, senderKey: 'k'.repeat(30) })).toBe('none'); // 주소 없이 키만은 연동 아님
+  expect(channelFriendUrl({ ...base, channelUrl: 'pf.kakao.com/_A1' })).toBe('https://pf.kakao.com/_A1/friend');
+  expect(channelLinkLine({ ...base, channelUrl: 'https://pf.kakao.com/_A1', channelName: '강남점' })).toBe("카카오톡 채널 '강남점' 추가하기: https://pf.kakao.com/_A1/friend");
+  expect(channelLinkLine(base)).toBeNull();
+
+  const form = { channelName: '', searchId: '', channelUrl: '', senderKey: '', openchatUrl: '' };
+  expect(validateKakaoForm({ ...form, channelUrl: 'https://x.com' }, base).ok).toBe(false);
+  expect(validateKakaoForm({ ...form, senderKey: 'k'.repeat(30) }, base).ok).toBe(false); // 키만 있고 주소 없음
+  const ok = validateKakaoForm({ ...form, searchId: 'gn', channelUrl: 'pf.kakao.com/_A1/friend' }, base);
+  expect(ok.ok && ok.value.channelId).toBe('@gn');
+  expect(ok.ok && ok.value.channelUrl).toBe('https://pf.kakao.com/_A1');
+  expect(ok.ok && ok.value.channelConnected).toBe(false); // 채널 정보만으로 발송 경로를 켜지 않는다
+  expect(ok.ok && typeof ok.value.linkedAt).toBe('string');
+  // 같은 주소로 다시 저장하면 처음 연동 시각을 유지한다
+  const again = validateKakaoForm({ ...form, channelUrl: 'https://pf.kakao.com/_A1' }, { ...base, channelUrl: 'https://pf.kakao.com/_A1', linkedAt: '2026-12-01T00:00:00.000Z' });
+  expect(again.ok && again.value.linkedAt).toBe('2026-12-01T00:00:00.000Z');
 });
