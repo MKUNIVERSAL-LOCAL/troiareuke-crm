@@ -285,7 +285,7 @@ test('어드민 고객 인사이트: 지점·지역·전체 집계와 연령대�
   // 지점: 강남점
   await scope.selectOption({ label: '강남점' });
   await expect(root.getByTestId('insights-summary')).toContainText('고객3');
-  await expect(root.getByRole('region', { name: '많이 팔린 회차권' })).toContainText('아르케RX1건');
+  await expect(root.getByRole('region', { name: '많이 등록한 회차권·프로그램' })).toContainText('아르케RX1건');
 
   const unexpected = [...new Set(unmocked)].filter(p => !p.startsWith('/api/data/') && p !== '/api/ai/status');
   expect(unexpected, '흉내 내지 않은 서버 경로').toEqual([]);

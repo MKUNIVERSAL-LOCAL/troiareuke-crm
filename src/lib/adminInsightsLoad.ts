@@ -11,16 +11,22 @@ const PAGE = 200;
 /** 한 지점·한 종류에서 읽는 행의 상한 — 넘으면 집계가 일부라는 것을 화면에 알린다 */
 const MAX_ROWS_PER_COLLECTION = 20_000;
 
+// 서버 정렬은 updated_at 하나뿐이라(같은 트랜잭션에 저장된 행은 시각이 같다) OFFSET 으로 넘기면 같은 행을 두 번 읽거나
+// 건너뛸 수 있다 — 읽는 중에 지점이 기록을 고쳐도 그렇다. id 로 중복을 지우고, 모자라면 '일부만 집계'로 알린다 (리뷰 MED-1).
+// 서버에 ORDER BY updated_at DESC, id 를 더하는 근본 고침은 서버 재배포 때 함께(NEXT-ACTION).
 async function readAll(branchId: string, collection: string): Promise<{ rows: Row[]; truncated: boolean }> {
-  const rows: Row[] = [];
+  const byId = new Map<string, Row>();
   let offset = 0;
+  let total = 0;
   for (;;) {
     const page = await fetchAdminBranchData(branchId, collection, { limit: PAGE, offset });
-    for (const r of page.rows) if (r.data && typeof r.data === 'object') rows.push(r.data as Row);
+    total = Math.max(total, page.total);
+    for (const r of page.rows) if (r.data && typeof r.data === 'object') byId.set(String(r.id), r.data as Row);
     offset += page.rows.length;
-    if (page.rows.length === 0 || offset >= page.total) return { rows, truncated: false };
-    if (offset >= MAX_ROWS_PER_COLLECTION) return { rows, truncated: true };
+    if (page.rows.length === 0 || offset >= page.total) break;
+    if (offset >= MAX_ROWS_PER_COLLECTION) return { rows: [...byId.values()], truncated: true };
   }
+  return { rows: [...byId.values()], truncated: byId.size < total };
 }
 
 export interface InsightsLoadResult {

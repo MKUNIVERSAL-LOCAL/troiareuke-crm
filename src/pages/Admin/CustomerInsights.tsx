@@ -145,7 +145,7 @@ export default function CustomerInsights() {
 
           {data.truncated.length > 0 && (
             <p className="mb-4 text-sm text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-xl px-4 py-3">
-              데이터가 매우 많아 일부만 집계한 지점이 있습니다: {data.truncated.join(', ')}
+              일부만 집계한 지점이 있습니다(데이터가 매우 많거나 읽는 중에 기록이 바뀌었습니다 — [새로고침]으로 다시 읽으세요): {data.truncated.join(', ')}
             </p>
           )}
 
@@ -154,7 +154,7 @@ export default function CustomerInsights() {
               { label: '고객', value: summary.customers, sub: `생년월일 있는 고객 ${pct(summary.ageKnownRate)}` },
               { label: '피부 상담', value: summary.consultations, sub: `홈케어 기록 ${summary.homecareStructured + summary.homecareFromText}건` },
               { label: '시술 기록', value: summary.treatments, sub: '받은 시술 프로그램 기준' },
-              { label: '회차권 판매', value: summary.passSales, sub: '고객 회차권 등록 건수' },
+              { label: '회차권·프로그램 등록', value: summary.passSales, sub: '고객에게 등록한 건수(환불 포함)' },
             ].map(c => (
               <div key={c.label} className="bg-slate-900 border border-slate-700/50 rounded-2xl p-5">
                 <p className="text-sm text-slate-300">{c.label}</p>
@@ -173,7 +173,7 @@ export default function CustomerInsights() {
             <BarList title="피부 증상 (시술 기록의 피부 상태)" items={summary.symptoms} unit="건" empty="시술 기록에 적은 피부 상태가 없습니다." />
             <BarList title="피부 타입 (상담 종합 판정)" items={summary.skinTypes} unit="건" empty="상담의 피부 타입 판정이 없습니다." />
             <BarList title="많이 받은 시술 프로그램" items={summary.treatmentPrograms} unit="회" empty="프로그램이 연결된 시술 기록이 없습니다." />
-            <BarList title="많이 팔린 회차권" items={summary.passPrograms} unit="건" empty="회차권 판매가 없습니다." />
+            <BarList title="많이 등록한 회차권·프로그램" items={summary.passPrograms} unit="건" empty="고객에게 등록한 회차권·프로그램이 없습니다." />
             <BarList title="많이 추천된 홈케어" items={summary.homecare} unit="건" empty="홈케어를 추천한 상담이 없습니다." />
           </div>
 

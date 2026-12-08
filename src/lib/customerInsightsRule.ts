@@ -66,7 +66,7 @@ const SIDO: [RegExp, string][] = [
 
 /** 주소 첫 낱말에서 시·도를 읽는다("서울특별시 강남구…" → "서울"). 읽지 못하면 '미입력' */
 export function regionOf(address: string | null | undefined): string {
-  const first = str(address).split(/\s+/)[0] || '';
+  const first = str(address).replace(/^[([]?\d{5}[)\]]?\s*/, '').split(/\s+/)[0] || ''; // "(06234) 서울…" 처럼 우편번호가 앞에 오는 꼴
   for (const [re, name] of SIDO) if (re.test(first)) return name;
   return '미입력';
 }
@@ -116,7 +116,8 @@ function toCounts(map: Map<string, number>, limit?: number): Count[] {
 
 /** 상담 1건의 홈케어 세트 — 구조화 값이 있으면 그것, 없으면 솔루션 글 */
 function homecareOf(c: Row): { sets: string[]; structured: boolean } {
-  if (Array.isArray(c.homecare_sets)) return { sets: strList(c.homecare_sets), structured: true };
+  const sets = strList(c.homecare_sets);
+  if (sets.length > 0) return { sets, structured: true }; // 빈 배열은 "구조화 안 됨" 과 같게 — 옛 상담을 고쳐 저장해도 글 폴백이 살아 있다
   return { sets: homecareFromSolution(c.recommended_solution), structured: false };
 }
 
@@ -140,8 +141,9 @@ export function summarizeInsights(branches: BranchRaw[], asOf: string, topN = 10
   for (const b of branches) {
     // 고객 id → 연령대 (지점 안에서만 — 고객 id 는 지점마다 따로다)
     const ageById = new Map<string, AgeBucket>();
+    const inactive = new Set<string>();
     for (const c of b.customers) {
-      if (c.is_active === false) continue;
+      if (c.is_active === false) { inactive.add(str(c.id)); continue; }
       const bucket = ageBucketOf(c.birth_date, asOf);
       ageById.set(str(c.id), bucket);
       customers += 1;
@@ -152,6 +154,7 @@ export function summarizeInsights(branches: BranchRaw[], asOf: string, topN = 10
     const ageFor = (customerId: unknown): AgeBucket => ageById.get(str(customerId)) ?? '미입력';
 
     for (const c of b.consultations) {
+      if (inactive.has(str(c.customer_id))) continue; // 비활성(삭제·익명화) 고객의 기록은 고객 수와 같이 뺀다
       consultations += 1;
       for (const k of new Set(strList(c.concerns))) bump(concerns, k);
       bump(skinTypes, str(c.skin_type_result));
@@ -162,6 +165,7 @@ export function summarizeInsights(branches: BranchRaw[], asOf: string, topN = 10
     }
 
     for (const t of b.treatments) {
+      if (inactive.has(str(t.customer_id))) continue;
       treatments += 1;
       for (const s of new Set(splitSymptoms(t.skin_condition))) bump(symptoms, s);
       const name = str(t.program_name);
@@ -169,6 +173,7 @@ export function summarizeInsights(branches: BranchRaw[], asOf: string, topN = 10
     }
 
     for (const p of b.customerPrograms) {
+      if (inactive.has(str(p.customer_id))) continue;
       passSales += 1;
       bump(passPrograms, str(p.program_name));
     }
@@ -198,21 +203,22 @@ export function summarizeInsights(branches: BranchRaw[], asOf: string, topN = 10
 /** 집계를 CSV 로 — 엑셀에서 바로 열리게 BOM 을 붙이는 것은 내려받는 쪽에서 한다 */
 export function insightsCsv(scopeLabel: string, s: InsightSummary): string {
   const q = (v: string | number) => {
-    const t = String(v);
-    return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+    let t = String(v);
+    if (typeof v === 'string' && /^[=+\-@\t\r]/.test(t)) t = `'${t}`; // 엑셀 수식으로 실행되지 않게 (리뷰 LOW-5)
+    return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
   };
   const lines: string[] = [['범위', '항목', '구분', '값'].join(',')];
   const add = (section: string, list: Count[]) => { for (const c of list) lines.push([scopeLabel, section, c.label, c.count].map(q).join(',')); };
   lines.push([scopeLabel, '요약', '고객 수', s.customers].map(q).join(','));
   lines.push([scopeLabel, '요약', '상담 수', s.consultations].map(q).join(','));
   lines.push([scopeLabel, '요약', '시술 기록 수', s.treatments].map(q).join(','));
-  lines.push([scopeLabel, '요약', '회차권 판매 수', s.passSales].map(q).join(','));
+  lines.push([scopeLabel, '요약', '회차권·프로그램 등록 수(환불 포함)', s.passSales].map(q).join(','));
   add('연령대', s.ages);
   add('피부 고민', s.concerns);
   add('피부 증상', s.symptoms);
   add('피부 타입', s.skinTypes);
   add('받은 시술 프로그램', s.treatmentPrograms);
-  add('판매 회차권', s.passPrograms);
+  add('등록한 회차권·프로그램', s.passPrograms);
   add('추천 홈케어', s.homecare);
   for (const a of s.byAge) {
     add(`${a.age} 프로그램`, a.programs);

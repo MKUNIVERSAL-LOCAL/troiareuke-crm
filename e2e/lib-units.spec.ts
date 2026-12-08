@@ -3328,4 +3328,15 @@ test('고객 인사이트 집계 규칙 (12-08) — 시·도, 만 나이 연령�
   const csv = insightsCsv('전체, 지점', s);
   expect(csv.split('\n')[0]).toBe('범위,항목,구분,값');
   expect(csv).toContain('"전체, 지점",피부 고민,여드름,1'); // 쉼표 든 값은 따옴표
+  // 리뷰 반영: 우편번호 앞머리, 빈 배열은 글 폴백, 비활성 고객 기록 제외, CSV 수식 무력화
+  expect(regionOf('(06234) 서울특별시 강남구')).toBe('서울');
+  const s2 = summarizeInsights([{ branchId: 'a', branchName: 'A',
+    customers: [{ id: 'c1' }, { id: 'gone', is_active: false }],
+    consultations: [{ customer_id: 'c1', homecare_sets: [], recommended_solution: '■ 추천 홈케어\n[모공 크기 세트]' }, { customer_id: 'gone', concerns: ['기미'] }],
+    treatments: [{ customer_id: 'gone', program_name: 'RX' }], customerPrograms: [{ customer_id: 'gone', program_name: 'RX' }] }], '2026-12-08');
+  expect(s2.homecare).toEqual([{ label: '모공 크기 세트', count: 1 }]);
+  expect(s2.homecareFromText).toBe(1);
+  expect([s2.consultations, s2.treatments, s2.passSales, s2.concerns.length]).toEqual([1, 0, 0, 0]);
+  const csv2 = insightsCsv('=HYPERLINK(1)', s2);
+  expect(csv2).toContain("'=HYPERLINK(1)");
 });

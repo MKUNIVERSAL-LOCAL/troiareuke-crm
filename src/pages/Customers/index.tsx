@@ -298,14 +298,29 @@ function CustomerPaymentHistory({ customerId, compact, onAdd }: { customerId: st
  * 프로그램 카드의 차감·이용 내역 — 어떤 관리로 몇 회가 차감됐는지(시술 기록 연동). PC 상세 패널에만 있던 것을 모바일 카드에도 (2026-11-19 ㊹).
  * 회차권은 '차감 내역 -N회', 기간제는 '이용 내역'(차감 표기 없음). 10건까지, 나머지는 최근 시술 기록으로.
  */
-/** 회차권 등록의 회차 선택지 0~99 (오너 2026-12-08) */
+/** 회차권 등록의 회차 선택지 0~99 (오너 2026-12-08). 프로그램 기본이 99 를 넘으면 그 값도 끝에 둔다(리뷰 LOW-3) */
 const SESSION_CHOICES = Array.from({ length: 100 }, (_, i) => i);
+function sessionChoicesFor(programDefault: number | null | undefined): number[] {
+  return programDefault && programDefault > 99 ? [...SESSION_CHOICES, programDefault] : SESSION_CHOICES;
+}
 /** 고른 회차 → 저장값. 0 은 기간제(null), 빈 값·이상값은 프로그램 기본 */
 function sessionsFromForm(value: string, programDefault: number | null | undefined): number | null {
   if (value.trim() === '') return programDefault ?? null;
   const n = Number(value);
-  if (!Number.isInteger(n) || n < 0 || n > 99) return programDefault ?? null;
+  if (!Number.isInteger(n) || n < 0) return programDefault ?? null;
+  if (n > 99 && n !== programDefault) return programDefault ?? null;
   return n === 0 ? null : n;
+}
+/**
+ * 상담 저장 때의 홈케어 칸 (리뷰 MED-2·LOW-4).
+ * - 체크가 없으면 칸을 쓰지 않는다 → 12-08 이전 상담을 고쳐 저장해도 솔루션 글의 [세트명] 집계가 꺼지지 않는다.
+ * - 체크가 저장된 것과 같으면 그때의 세트 이름을 그대로 둔다(세트 목록이 바뀌어도 당시 추천을 남긴다).
+ */
+function homecareFieldsForSave(problems: string[], prev: Consultation | undefined): { homecareProblems?: string[]; homecareSets?: string[] } {
+  if (problems.length === 0) return prev?.homecareProblems?.length ? { homecareProblems: [], homecareSets: [] } : {};
+  const same = !!prev?.homecareProblems && prev.homecareProblems.length === problems.length && problems.every(p => prev.homecareProblems!.includes(p));
+  if (same && prev?.homecareSets) return { homecareProblems: problems, homecareSets: prev.homecareSets };
+  return { homecareProblems: problems, homecareSets: recommendHomecare(problems).map(s => s.name) };
 }
 
 function ProgramUsageList({ cp, customerId }: { cp: CustomerProgram; customerId: string }) {
@@ -712,6 +727,10 @@ export default function Customers() {
 
   // 프로그램 등록 모달
   const [showProgramModal, setShowProgramModal] = useState(false);
+  function openProgramModal() {
+    setProgForm({ programId: '', pricePaid: '', sessions: '', paymentMethod: '카드', purchaseDate: today(), notes: '' });
+    setShowProgramModal(true);
+  }
   const [showMergeModal, setShowMergeModal] = useState(false); // 중복 고객 병합 (2026-11-18)
   const [manageProgram, setManageProgram] = useState<CustomerProgram | null>(null); // 프로그램 만료일·회차·완료 관리 (2026-11-18)
   const handleProgramManaged = () => {
@@ -1064,8 +1083,7 @@ export default function Customers() {
         ? consultForm.recommendedProducts.split(',').map(s => s.trim()).filter(Boolean)
         : [],
       // 본사 집계(연령대·지역별 홈케어)용 — 체크한 문제와 그때 추천된 세트 이름을 구조화해 남긴다 (12-08)
-      homecareProblems: consultForm.homecareProblems,
-      homecareSets: recommendHomecare(consultForm.homecareProblems).map(s => s.name),
+      ...homecareFieldsForSave(consultForm.homecareProblems, savedConsultId ? ConsultationStore.getById(savedConsultId) : undefined),
       nextConsultDate: consultForm.nextConsultDate || undefined,
       photos: [],
     };
@@ -2425,7 +2443,7 @@ export default function Customers() {
               </button>
               <button
                 type="button"
-                onClick={() => setShowProgramModal(true)}
+                onClick={openProgramModal}
                 className="flex-1 min-h-[48px] bg-white border border-gray-200 text-gray-700 rounded-xl text-xs font-medium hover:bg-gray-50 transition-colors flex flex-col items-center justify-center gap-0.5 whitespace-nowrap"
               >
                 <Plus size={16} />회차권 등록
@@ -2669,7 +2687,7 @@ export default function Customers() {
                     <Scissors size={12} />시술 기록
                   </button>
                   <button
-                    onClick={() => setShowProgramModal(true)}
+                    onClick={openProgramModal}
                     className="flex items-center gap-1.5 px-3 py-2 whitespace-nowrap bg-white border border-gray-200 text-gray-700 rounded-xl text-xs font-medium hover:bg-gray-50 transition-colors"
                   >
                     <Plus size={12} />회차권 등록
@@ -2921,7 +2939,7 @@ export default function Customers() {
               <div className="flex items-center justify-between mb-4">
                 <h3 className="font-bold text-gray-900">등록 프로그램</h3>
                 <button
-                  onClick={() => setShowProgramModal(true)}
+                  onClick={openProgramModal}
                   className="text-xs text-primary-600 hover:text-primary-700 font-medium flex items-center gap-1"
                 >
                   <Plus size={12} />추가
@@ -2932,7 +2950,7 @@ export default function Customers() {
                 <div className="text-center py-6">
                   <Tag size={28} className="text-gray-200 mx-auto mb-2" />
                   <p className="text-sm text-gray-400">등록된 회차권이 없어요</p>
-                  <button onClick={() => setShowProgramModal(true)} className="mt-2 text-xs text-primary-600 hover:underline">
+                  <button onClick={openProgramModal} className="mt-2 text-xs text-primary-600 hover:underline">
                     회차권 등록하기
                   </button>
                 </div>
@@ -3386,7 +3404,7 @@ export default function Customers() {
                   <select aria-label="회차" data-testid="program-sessions" value={progForm.sessions}
                     onChange={e => setProgForm(f => ({ ...f, sessions: e.target.value }))}
                     className="w-full px-3 py-2.5 border border-gray-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary-300">
-                    {SESSION_CHOICES.map(n => (
+                    {sessionChoicesFor(selectedProgForForm.totalSessions).map(n => (
                       <option key={n} value={String(n)}>{n === 0 ? '0회 (기간제 — 회차를 세지 않음)' : `${n}회`}{n === (selectedProgForForm.totalSessions ?? 0) ? ' · 프로그램 기본' : ''}</option>
                     ))}
                   </select>
