@@ -922,6 +922,7 @@ function SlotAddButtons({ date, hour, staffId, staffName, onAddAt }: {
           tabIndex={-1}
           data-testid="slot-add"
           data-slot={`${date} ${t}${staffId ? ` ${staffId}` : ''}`}
+          aria-hidden="true" // 마우스 지름길 — 키보드·낭독은 머리글 [예약 추가] (12-08 리뷰 LOW)
           aria-label={`${date} ${t}${staffName ? ` ${staffName}` : ''} 새 예약`} // '예약 추가' 를 이름에 넣으면 머리글 [예약 추가] 와 섞인다(스모크 실사고)
           onClick={() => onAddAt(date, t, staffId)}
           className={clsx('group absolute inset-x-0 h-1/2 z-0 flex items-center justify-center hover:bg-primary-50 transition-colors', i === 0 ? 'top-0' : 'bottom-0')}
@@ -1812,7 +1813,8 @@ function ReservationDetailModal({ reservation: r, onClose, onUpdate, onDelete, o
     const google = isGoogleCalendarConnected();
     if (!(await askConfirm({ title: '예약 복구', confirmLabel: '복구', message: `이 예약을 다시 '예약확정'으로 되돌릴까요?${r.date <= todayISO() ? '\n고객이 실제로 방문했던 예약이면 대신 [완료처리]를 눌러주세요.' : ''}${google ? '\n\nGoogle 캘린더 일정도 다시 만듭니다.' : ''}${logsWarn}` }))) return;
     const okRestore = ReservationStore.updateStatus(r.id, 'confirmed');
-    if (okRestore) logReservationStatus(r.id, r.status, 'confirmed', user?.name);
+    if (!okRestore) { notify.error('예약을 되돌리지 못했습니다. 잠시 뒤 다시 시도해주세요. 노쇼 차감도 그대로입니다.'); return; } // 실패한 복구 뒤에 회차를 돌려주면 공짜 1회가 된다 (12-08 리뷰 MED)
+    logReservationStatus(r.id, r.status, 'confirmed', user?.name);
     // 취소·노쇼가 아니게 됐으니 사유도 지운다 (244). 정리가 안 남아도 알리지 않는다 — 301(리뷰 LOW-9)에서 확인:
     // `monthCancelFacts` 가 **예약 상태로 먼저 걸러** 세므로 고아 사유가 집계를 틀리게 하지 않고, 다음 저장에서 걷힌다.
     saveReason(r.id, 'cancelled', '');

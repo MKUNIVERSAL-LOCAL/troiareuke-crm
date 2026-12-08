@@ -8,6 +8,7 @@
 import { CustomerStore, CustomerProgramStore, SettingsStore, ProgramStore, TreatmentLogStore } from './store';
 import type { Customer, CustomerProgram } from '../types';
 import { buildUsedSessionsIndex, derivedUsedSessions } from './programSessionsRule';
+import { forfeitIndex } from './programSessions';
 
 const EXPIRY_WINDOW_DAYS = 14;
 
@@ -42,12 +43,13 @@ export function getProgramAlerts(today = new Date()): ProgramAlert[] {
   const out: ProgramAlert[] = [];
   const all = CustomerProgramStore.getAll();
   const usedIdx = buildUsedSessionsIndex(TreatmentLogStore.getAll()); // 사용 회차는 기록 기준 (16차 #H2)
+  const forfeits = forfeitIndex(); // + 노쇼 차감 (12-08)
   // 고객별 활성 프로그램 — 재구매 확인에서 전체 테이블을 다시 훑지 않게 (성능 감사 2026-11-18)
   const activeByCustomer = new Map<string, CustomerProgram[]>();
   for (const p of all) if (!p.isCompleted) { const l = activeByCustomer.get(p.customerId); if (l) l.push(p); else activeByCustomer.set(p.customerId, [p]); }
   for (const cp of all) {
     // 마지막 회차를 쓰면 코어 useSession이 isCompleted=true로 닫는다 — 재구매 제안의 핵심 순간이므로 "소진으로 완료"는 알림 대상에 넣는다
-    const used = derivedUsedSessions(cp, usedIdx);
+    const used = derivedUsedSessions(cp, usedIdx, forfeits);
     const exhausted = cp.totalSessions != null && used >= cp.totalSessions;
     if ((cp.isCompleted && !exhausted) || cp.id.startsWith('sample_')) continue;
     const customer = customers.get(cp.customerId);

@@ -88,7 +88,7 @@ import { shouldResetAppLock } from '../src/lib/appLockResetRule';
 import { createSubmitLock } from '../src/lib/submitLock';
 import { estimatePerformance, describePerformance } from '../src/lib/campaignPerformanceRule';
 import { buildStatsIndex } from '../src/lib/customerStatsRule';
-import { buildUsedSessionsIndex, derivedUsedSessions, remainingSessions, sessionsDrift } from '../src/lib/programSessionsRule';
+import { buildUsedSessionsIndex, derivedUsedSessions, remainingSessions, sessionsDrift, buildForfeitIndex, parseForfeitValue } from '../src/lib/programSessionsRule';
 
 // 저장소·DOM 의존이 없는 순수 helper를 브라우저 없이 직접 검증 (95, 2026-11-20 — 커버리지 감사 B).
 // 날짜 입력은 로컬 Date로 만들어 러너 시간대와 무관하게 같은 답이 나오게 한다.
@@ -3388,4 +3388,33 @@ test('카카오톡 채널 연동 규칙 (12-08) — 주소·아이디 정리, �
   // 같은 주소로 다시 저장하면 처음 연동 시각을 유지한다
   const again = validateKakaoForm({ ...form, channelUrl: 'https://pf.kakao.com/_A1' }, { ...base, channelUrl: 'https://pf.kakao.com/_A1', linkedAt: '2026-12-01T00:00:00.000Z' });
   expect(again.ok && again.value.linkedAt).toBe('2026-12-01T00:00:00.000Z');
+});
+
+test('노쇼 차감은 총 회차가 아니라 쓴 회차로 센다 (12-08 리뷰 HIGH — 1회 단가 유지)', () => {
+  expect(parseForfeitValue('cp1')).toEqual({ programId: 'cp1', autoCompleted: false });
+  expect(parseForfeitValue('cp1|auto')).toEqual({ programId: 'cp1', autoCompleted: true });
+  expect(parseForfeitValue(undefined)).toEqual({ programId: '', autoCompleted: false });
+  const f = buildForfeitIndex({ r1: 'cp1', r2: 'cp1|auto', r3: 'cp2' });
+  expect(f.get('cp1')).toBe(2);
+  expect(f.get('cp2')).toBe(1);
+  expect(buildForfeitIndex(undefined).size).toBe(0);
+  // 기록이 있는 회차권: 기록 합 + 노쇼 차감
+  const idx = buildUsedSessionsIndex([{ customerProgramId: 'cp1', sessionsUsed: 3 }]);
+  const cp = { id: 'cp1', usedSessions: 5, totalSessions: 10 };
+  expect(derivedUsedSessions(cp, idx, f)).toBe(5);
+  expect(derivedUsedSessions(cp, idx)).toBe(3);
+  expect(sessionsDrift(cp, idx, f)).toBeNull(); // 저장값 5 = 기록 3 + 차감 2
+  expect(sessionsDrift({ ...cp, usedSessions: 3 }, idx, f)).toBe(5);
+  // 기록이 없는 회차권: 저장값(차감 때 +1 을 써 둠)만 — 다시 더하지 않는다
+  expect(derivedUsedSessions({ id: 'cp2', usedSessions: 1, totalSessions: 10 }, idx, f)).toBe(1);
+  // 1회 단가는 총 회차 그대로 — 10회 100만원, 3회 쓰고 노쇼 1회 → 환불 기준 잔여 6회 × 10만원
+  expect(suggestedProgramRefund({ pricePaid: 1_000_000, totalSessions: 10, usedSessions: 3 + 1 })).toBe(600_000);
+});
+
+test('카카오 주소 붙여 넣기 변형 (12-08 리뷰 LOW)', () => {
+  expect(normalizeChannelUrl('HTTPS://PF.KAKAO.COM/_AbC123')).toBe('https://pf.kakao.com/_AbC123');
+  expect(normalizeChannelUrl('https://pf.kakao.com/_AbC123?from=share&utm_source=x')).toBe('https://pf.kakao.com/_AbC123');
+  expect(normalizeChannelUrl('www.pf.kakao.com/_AbC123/posts/1234')).toBe('https://pf.kakao.com/_AbC123');
+  expect(normalizeChannelUrl('https://pf.kakao.com.evil.example/_AbC123')).toBeNull();
+  expect(normalizeOpenchatUrl('https://open.kakao.com/o/gXyZ1234?ref=x')).toBe('https://open.kakao.com/o/gXyZ1234');
 });

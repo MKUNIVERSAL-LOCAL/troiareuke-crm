@@ -7,6 +7,7 @@ import { formatDate, formatPrice } from '../lib/format';
 import { notify } from '../lib/notify';
 import type { Reservation } from '../types';
 import { useAuth } from '../contexts/AuthContext';
+import { handleNoShowPass } from '../lib/noShowPass';
 import { canOpenRoute } from '../lib/permissions';
 
 const PAGE_COMPACT = 4;
@@ -46,7 +47,11 @@ export default function PendingCompletionCard({ compact = false, refreshKey = 0,
   };
   const noShowOne = async (r: Reservation) => {
     if (!(await askConfirm({ title: '노쇼 처리', message: `${r.customerName} ${formatDate(r.date)} ${r.startTime} 예약을 노쇼로 처리할까요?\n노쇼 횟수가 1 올라갑니다. 되돌리려면 예약 상세의 [예약 복구].`, confirmLabel: '노쇼 기록', cancelLabel: '닫기' }))) return;
-    settle([r.id], 'noshow');
+    if (settleReservations([r.id], 'noshow') !== 1) { notify.error('노쇼로 기록하지 못했습니다. 잠시 뒤 다시 시도해주세요.'); return; }
+    // 예약 화면의 [노쇼]와 같은 정책(설정 > 예약 정책 > 노쇼 때 회차권) — 대시보드 경로만 빠지지 않게 (12-08 리뷰 MED)
+    const deducted = await handleNoShowPass(r, user?.name);
+    notify.info(`노쇼로 처리했습니다.${deducted ? ` ${deducted} 회차권에서 1회를 차감했습니다.` : ''} 잘못 눌렀다면 예약 상세의 [예약 복구]로 되돌릴 수 있습니다.`);
+    onSettled?.();
   };
   const settleAll = async () => {
     if (confirmedIds.length === 0) return;

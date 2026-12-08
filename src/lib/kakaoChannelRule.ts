@@ -27,7 +27,8 @@ export function isValidSearchId(v: string): boolean {
 export function normalizeChannelUrl(v: string | undefined): string | null {
   const t = (v ?? '').trim();
   if (!t) return null;
-  const m = /^(?:https?:\/\/)?pf\.kakao\.com\/(_[0-9A-Za-z]{2,20})(?:\/(?:friend|chat))?\/?$/.exec(t);
+  // 대문자 스킴·www·뒤의 경로(/friend·/chat·/posts…)·쿼리(?from=…)는 붙여 넣기에서 흔하다 — 채널 id 만 뽑는다 (12-08 리뷰 LOW)
+  const m = /^(?:https?:\/\/)?(?:www\.)?pf\.kakao\.com\/(_[0-9A-Za-z]{2,20})(?:[/?#].*)?$/i.exec(t);
   return m ? `https://pf.kakao.com/${m[1]}` : null;
 }
 
@@ -35,7 +36,7 @@ export function normalizeChannelUrl(v: string | undefined): string | null {
 export function normalizeOpenchatUrl(v: string | undefined): string | null {
   const t = (v ?? '').trim();
   if (!t) return null;
-  const m = /^(?:https?:\/\/)?open\.kakao\.com\/o\/([0-9A-Za-z]{4,20})\/?$/.exec(t);
+  const m = /^(?:https?:\/\/)?(?:www\.)?open\.kakao\.com\/o\/([0-9A-Za-z]{4,20})(?:[/?#].*)?$/i.exec(t);
   return m ? `https://open.kakao.com/o/${m[1]}` : null;
 }
 

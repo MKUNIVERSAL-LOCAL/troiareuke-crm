@@ -12,6 +12,7 @@ import { maskPhone } from './masking';
 import { isProgramExpired } from './customerPrograms';
 import { buildCustomerStatsIndex, statsFor } from './customerStats';
 import { buildUsedSessionsIndex, derivedUsedSessions } from './programSessionsRule';
+import { forfeitIndex } from './programSessions';
 import { refundedOn, memoWithoutRefundTag } from './refundDate';
 import { canceledSaleIds } from './saleCancel';
 import { saleCustomerNameResolver } from './customerIdentity';
@@ -212,6 +213,7 @@ function buildSheet(key: string): Omit<ExportSheet, 'dataRows' | 'key'> | null {
     case 'customer_programs': {
       // 환불된 회차권 id 집합을 한 번만 — 프로그램마다 전체 결제를 훑지 않게 (리뷰 2026-11-20)
       const usedIdx = buildUsedSessionsIndex(TreatmentLogStore.getAll()); // 회차권 × 기록 전수 비교를 피한다 (리뷰 #M4)
+      const forfeits = forfeitIndex(); // 노쇼 차감도 쓴 회차 (12-08)
       const refundedPrograms = new Set(PaymentStore.getAll()
         .filter(p => p.type === 'program' && p.status === 'refunded' && p.referenceId)
         .map(p => p.referenceId as string));
@@ -223,7 +225,7 @@ function buildSheet(key: string): Omit<ExportSheet, 'dataRows' | 'key'> | null {
           const expired = isProgramExpired(cp);
           const closed = cp.isCompleted || expired;
           const refunded = refundedPrograms.has(cp.id);
-          const used = derivedUsedSessions(cp, usedIdx); // 기록에서 센 사용 회차 (16차 #H2)
+          const used = derivedUsedSessions(cp, usedIdx, forfeits); // 기록에서 센 사용 회차 (16차 #H2) + 노쇼 차감
           const remaining = total === null ? '' : (closed ? 0 : Math.max(0, total - used));
           const remainingValue = total && total > 0
             ? (closed ? 0 : Math.round((cp.pricePaid / total) * Math.max(0, total - used)))

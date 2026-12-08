@@ -5,7 +5,7 @@ import { addProgram, sellProgramToCustomer, addReservation, openReservationDetai
 /**
  * 오너 2026-12-08
  * ① 시간표 빈 칸을 눌러 그 날짜·시각으로 바로 예약을 연다.
- * ② 노쇼 때 회차권 — 설정 > 예약 정책에서 매번 묻기(기본)·1회 차감·차감하지 않음. 차감은 총 회차 −1 보정으로 남고,
+ * ② 노쇼 때 회차권 — 설정 > 예약 정책에서 매번 묻기(기본)·1회 차감·차감하지 않음. 차감은 총 회차를 그대로 두고 쓴 회차 1회로 센다(1회 단가 유지 — 환불·매출이 틀어지지 않게),
  *    [예약 복구]로 되돌리면 1회가 돌아온다.
  */
 
@@ -33,14 +33,14 @@ test('빈 시간 칸으로 예약하고, 노쇼 회차 차감은 설정대로 �
   await add.getByRole('button', { name: '예약 저장' }).click();
   await expect(add).toHaveCount(0);
 
-  // ② 기본(매번 묻기): 노쇼 기록 뒤 차감 여부를 묻고, [1회 차감] → 총 10회 → 9회
+  // ② 기본(매번 묻기): 노쇼 기록 뒤 차감 여부를 묻고, [1회 차감] → 사용 0회 → 1회(총 10회 그대로)
   let d = await openReservationDetail(page, '15:30');
   await d.getByRole('button', { name: '노쇼', exact: true }).click();
   await acceptAppConfirm(page, '노쇼 처리', '노쇼 기록');
   await acceptAppConfirm(page, '노쇼 회차 차감', '1회 차감');
   await expect(page.getByText(/노쇼테스트 10회권 1회를 차감했습니다/).first()).toBeVisible();
   await openCustomer(page, acc);
-  await expectProgramSessions(page, '노쇼테스트 10회권', 0, 9);
+  await expectProgramSessions(page, '노쇼테스트 10회권', 1, 10);
 
   // [예약 복구] → 1회가 돌아온다
   await page.goto('/reservations');
@@ -70,7 +70,7 @@ test('빈 시간 칸으로 예약하고, 노쇼 회차 차감은 설정대로 �
   await acceptAppConfirm(page, '노쇼 처리', '노쇼 기록');
   await expect(page.getByRole('dialog', { name: '노쇼 회차 차감' })).toHaveCount(0);
   await openCustomer(page, acc);
-  await expectProgramSessions(page, '노쇼테스트 10회권', 0, 9);
+  await expectProgramSessions(page, '노쇼테스트 10회권', 1, 10);
 
   // '차감하지 않음' — 묻지도 깎지도 않는다
   await page.goto('/settings?tab=hours');
@@ -82,5 +82,5 @@ test('빈 시간 칸으로 예약하고, 노쇼 회차 차감은 설정대로 �
   await acceptAppConfirm(page, '노쇼 처리', '노쇼 기록');
   await expect(page.getByRole('dialog', { name: '노쇼 회차 차감' })).toHaveCount(0);
   await openCustomer(page, acc);
-  await expectProgramSessions(page, '노쇼테스트 10회권', 0, 9);
+  await expectProgramSessions(page, '노쇼테스트 10회권', 1, 10);
 });
