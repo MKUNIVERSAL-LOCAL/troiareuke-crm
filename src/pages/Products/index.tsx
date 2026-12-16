@@ -17,6 +17,7 @@ import StockAdjustModal from '../../components/StockAdjustModal';
 import StockLedgerModal from '../../components/StockLedgerModal';
 import StockCountModal from '../../components/StockCountModal'; // 전 제품 재고 실사 (245, GAP P-5 후속)
 import ReorderModal from '../../components/ReorderModal';
+import CatalogImportModal from '../../components/CatalogImportModal'; // 본사 상품 적용하기 (오너 2026-12-16)
 import { DEFAULT_COVER_DAYS } from '../../lib/reorderRule'; // 며칠분 기본값 (262)
 import { confirmIfDuplicatePayment } from '../../lib/duplicatePayment'; // 중복 결제 의심 경고 (266, 리뷰 M-1) // 발주 제안 (248, GAP P-5 계열)
 import { recordStockMovement, removeStockEntries } from '../../lib/stockLedger';
@@ -54,6 +55,7 @@ export default function Products() {
   const [ledgerProduct, setLedgerProduct] = useState<Product | null>(null); // 재고 이동 이력·대조 (145)
   const [showCount, setShowCount] = useState(false); // 전 제품 실사 (245)
   const [showReorder, setShowReorder] = useState(false); // 발주 제안 (248)
+  const [showCatalog, setShowCatalog] = useState(false); // 본사 상품 적용하기 (오너 2026-12-16)
   const [reorderCover, setReorderCover] = useState(DEFAULT_COVER_DAYS); // 며칠분 — 입고 창을 다녀와도 유지 (262, 리뷰 M-6)
   const [backToReorder, setBackToReorder] = useState(false);            // 입고 창을 닫으면 발주 제안으로 돌아간다 (262, 리뷰 M-6)
   // 대시보드 재고 부족 알림(?stock=<id>) → 입고 모달 바로 열기. 1회 캡처 후 URL 비움(프리필 관례)
@@ -179,9 +181,15 @@ export default function Products() {
           </button>
         )}
 
-        {/* 전 제품 실사 — 제품이 없으면 버튼도 없다 (245, GAP P-5 후속) */}
-        {tab === 'inventory' && products.some(p => !p.id.startsWith('sample_')) && (
-          <div className="flex justify-end mb-3">
+        {/* 본사 상품 적용하기는 항상, 발주 제안·전 제품 실사는 제품이 있을 때만 (245, GAP P-5 후속) */}
+        {tab === 'inventory' && (
+          <div className="flex flex-wrap justify-end gap-2 mb-3">
+            <button type="button" onClick={() => setShowCatalog(true)} data-testid="catalog-open"
+              className="px-4 py-2 min-h-[40px] text-sm font-semibold text-white bg-[#1a3a8f] rounded-xl hover:bg-[#15306e]"
+              title="트로이몰 트로이아르케·담향 상품을 한 번에 등록하고 입고합니다">
+              트로이아르케·담향 상품 적용하기
+            </button>
+            {products.some(p => !p.id.startsWith('sample_')) && (<>
             <button type="button" onClick={() => setShowReorder(true)} data-testid="reorder-open"
               className="px-4 py-2 min-h-[40px] text-sm font-medium text-[#1a3a8f] bg-white border border-[#1a3a8f]/30 rounded-xl hover:bg-blue-50"
               title="최근 판매 속도와 안전재고로 주문할 수량을 제안합니다">
@@ -192,6 +200,7 @@ export default function Products() {
               title="제품을 직접 세어 재고를 한 번에 맞춥니다(원장에 실사 행이 남습니다)">
               재고 실사
             </button>
+            </>)}
           </div>
         )}
 
@@ -602,6 +611,9 @@ export default function Products() {
             setStockProduct(p);
           }}
         />
+      )}
+      {showCatalog && (
+        <CatalogImportModal actor={user?.name} onClose={() => setShowCatalog(false)} onDone={() => { setShowCatalog(false); refresh(); }} />
       )}
       {showCount && (
         <StockCountModal products={products} actor={user?.name} onClose={() => setShowCount(false)} onDone={() => { setShowCount(false); refresh(); }} />

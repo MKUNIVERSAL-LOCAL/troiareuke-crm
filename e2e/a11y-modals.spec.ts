@@ -157,6 +157,11 @@ test('주요 모달·상세 창에 serious·critical 접근성 위반이 없다'
     await expect(dialog('재고 실사')).toBeVisible();
   });
   await closeDialog('재고 실사');
+  await step('/products 본사 상품 적용하기 (12-16)', async () => {
+    await page.getByTestId('catalog-open').click();
+    await expect(dialog('본사 상품 적용하기')).toBeVisible();
+  });
+  await closeDialog('본사 상품 적용하기');
 
   // ── 매출: 결제 등록 창, 지출 등록 창 ──
   await page.goto('/sales');
