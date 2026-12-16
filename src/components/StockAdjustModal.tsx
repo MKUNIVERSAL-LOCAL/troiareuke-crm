@@ -7,15 +7,15 @@ import { monthCloseBlock } from '../lib/monthClose';
 import { todayISO, formatPrice } from '../lib/format';
 import { getAllPaymentMethods } from '../lib/paymentMethods';
 import { notify } from '../lib/notify';
-import { PROMO_OPTIONS, bonusFor } from '../lib/promoReceive';
+import { PROMO_OPTIONS, bonusFor, promoBuyBase } from '../lib/promoReceive';
 import type { Product, PaymentMethod } from '../types';
 
 type Mode = 'in' | 'set';
 
 /**
  * 재고 입고·조정 모달 (2026-11-18, 원장 145) — 제품 화면 PC·모바일 공용(공용 Modal: Escape·스크롤 잠금).
- * 입고: 수량을 더하고, 매입 단가를 넣으면 지출 원장에 '제품 매입'으로 같이 기록한다(손익계산서 원가 반영). 원가 갱신은 지출을 기록할 때만.
- *   프로모션(10+3 등)을 고르면 증정 수량이 재고에 함께 들어가고, 매입 금액은 직접 고칠 수 있다.
+ * 입고: 수량을 더하고, 매입 비용을 **반드시** 지출 원장에 '제품 매입'으로 같이 기록한다(손익계산서 원가 반영, 오너 12-16 "매입비용은 무조건 입력").
+ *   프로모션(10+5 등)을 고르면 구매 수량이 기준 수량(10)으로 채워지고 증정 수량이 더해져 총 입고(15)가 보인다. 매입 금액은 직접 고칠 수 있다.
  *   매입 금액 = 단가 × 구매 수량 — **증정분은 금액에 넣지 않는다**. 제품 원가는 넣은 단가 그대로 (오너 2026-12-16).
  * 조정: 실사 결과로 재고 수를 맞춘다(폐기·분실·오기록). 이유를 원장 행에 남긴다.
  * 모든 이동은 재고 원장(stockLedger)에 한 줄씩 남아 "왜 바뀌었는지"를 설명한다 — 입고 행은 지출 id 로 매입과 연결 (145, GAP P-5).
@@ -26,7 +26,6 @@ export default function StockAdjustModal({ product, actor, onClose, onDone }: { 
   const [qty, setQty] = useState('');
   const [unitCost, setUnitCost] = useState(product.cost ? String(product.cost) : '');
   const [vendor, setVendor] = useState(product.brand || '');
-  const [logExpense, setLogExpense] = useState(true);
   const [expenseDate, setExpenseDate] = useState(todayISO());
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('계좌이체');
   const [memo, setMemo] = useState('');
@@ -40,32 +39,38 @@ export default function StockAdjustModal({ product, actor, onClose, onDone }: { 
     return /^\d+$/.test(s) ? Number(s) : null;
   };
   const n = digits(qty);
-  const cost = logExpense ? digits(unitCost) : null;
+  const cost = digits(unitCost);
   const bonus = mode !== 'in' ? 0 : bonusRaw.trim() !== '' ? digits(bonusRaw) : bonusFor(n ?? 0, promo);
   const inQty = (n ?? 0) + (bonus ?? 0); // 구매 + 증정
   const previewStock = n === null ? null : mode === 'in' ? product.stock + inQty : n;
   const amountOverride = amountRaw.trim() !== '' ? digits(amountRaw) : null;
   const total = amountOverride !== null ? amountOverride : n !== null && cost !== null ? n * cost : 0;
 
+  function choosePromo(next: string) {
+    const prevBase = promoBuyBase(promo), base = promoBuyBase(next);
+    if (base !== null && (qty.trim() === '' || (prevBase !== null && n === prevBase))) setQty(String(base));
+    setPromo(next); setBonusRaw('');
+  }
+
   function handleSave() {
     if (n === null) { notify('수량은 숫자만 입력해주세요.'); return; }
     if (mode === 'in' && n <= 0) { notify('입고 수량은 1 이상이어야 합니다.'); return; }
     if (mode === 'in' && bonus === null) { notify('증정 수량은 숫자만 입력해주세요.'); return; }
-    if (mode === 'in' && logExpense && amountRaw.trim() !== '' && amountOverride === null) { notify('매입 금액은 숫자만 입력해주세요.'); return; }
-    if (mode === 'in' && logExpense && cost === null && amountOverride === null) { notify('매입 단가 또는 매입 금액을 숫자로 입력해주세요(없으면 지출 기록을 끄세요).'); return; }
-    if (mode === 'in' && logExpense && !/^\d{4}-\d{2}-\d{2}$/.test(expenseDate)) { notify('매입일을 선택해주세요.'); return; }
-    if (mode === 'in' && logExpense) { const blocked = monthCloseBlock(expenseDate); if (blocked) { notify.error(blocked); return; } } // 월 마감 잠금 — 매입 지출이 그 달에 들어간다 (147)
+    if (mode === 'in' && amountRaw.trim() !== '' && amountOverride === null) { notify('매입 금액은 숫자만 입력해주세요.'); return; }
+    if (mode === 'in' && !(total > 0)) { notify('매입 비용을 입력해주세요 — 매입 단가 또는 매입 금액(필수).'); return; }
+    if (mode === 'in' && !/^\d{4}-\d{2}-\d{2}$/.test(expenseDate)) { notify('매입일을 선택해주세요.'); return; }
+    if (mode === 'in') { const blocked = monthCloseBlock(expenseDate); if (blocked) { notify.error(blocked); return; } } // 월 마감 잠금 — 매입 지출이 그 달에 들어간다 (147)
     const fresh = ProductStore.getAll().find(p => p.id === product.id);
     if (!fresh) { notify('제품을 찾을 수 없습니다.'); return; }
     if (fresh.stock !== product.stock) notify(`그 사이 재고가 ${product.stock}→${fresh.stock}${product.unit}로 바뀌어 최신 재고 기준으로 반영합니다.`);
     const nextStock = mode === 'in' ? fresh.stock + inQty : n;
     if (mode === 'set' && nextStock === fresh.stock) { notify('현재 재고와 같습니다.'); return; }
     if (mode === 'set' && nextStock === 0 && !window.confirm(`${product.name} 재고를 0${product.unit}으로 맞출까요?`)) return;
-    const updateCost = mode === 'in' && logExpense && cost !== null && cost > 0 && cost !== fresh.cost; // 원가 = 넣은 단가 그대로
+    const updateCost = mode === 'in' && cost !== null && cost > 0 && cost !== fresh.cost; // 원가 = 넣은 단가 그대로
     const updated = ProductStore.update(product.id, { stock: nextStock, ...(updateCost ? { cost: cost! } : {}) });
     if (!updated) { notify('제품을 찾을 수 없습니다.'); return; }
     let expenseId: string | undefined;
-    if (mode === 'in' && logExpense && total > 0) {
+    if (mode === 'in') {
       expenseId = ExpenseStore.save({
         expenseDate,
         category: '제품 매입',
@@ -78,10 +83,10 @@ export default function StockAdjustModal({ product, actor, onClose, onDone }: { 
     }
     // 원장 행 — 입고는 단가·지출 id, 실사는 실제 수량과 이유 (145)
     recordStockMovement(mode === 'in'
-      ? { product: fresh, kind: 'in', qty: inQty, date: logExpense ? expenseDate : undefined, unitCost: logExpense && cost ? cost : undefined, refId: expenseId, note: [promo ? `${promo} 프로모션` : '', bonus ? `구매 ${n} + 증정 ${bonus}` : '', vendor.trim() || '', memo.trim() || ''].filter(Boolean).join(' · ') || undefined, actor }
+      ? { product: fresh, kind: 'in', qty: inQty, date: expenseDate, unitCost: cost || undefined, refId: expenseId, note: [promo ? `${promo} 프로모션` : '', bonus ? `구매 ${n} + 증정 ${bonus}` : '', vendor.trim() || '', memo.trim() || ''].filter(Boolean).join(' · ') || undefined, actor }
       : { product: fresh, kind: 'count', qty: nextStock - fresh.stock, note: `실사 ${nextStock}${product.unit}${memo.trim() ? ` · ${memo.trim()}` : ''}`, actor });
     notify(mode === 'in'
-      ? `${product.name} ${inQty}${product.unit} 입고${bonus ? `(증정 ${bonus} 포함)` : ''} → 재고 ${nextStock}${product.unit}${logExpense && total > 0 ? ` · 지출 ${formatPrice(total)} 기록` : ''}`
+      ? `${product.name} ${inQty}${product.unit} 입고${bonus ? `(증정 ${bonus} 포함)` : ''} → 재고 ${nextStock}${product.unit} · 지출 ${formatPrice(total)} 기록`
       : `${product.name} 재고를 ${fresh.stock}${product.unit} → ${nextStock}${product.unit}로 조정했습니다.`);
     onDone();
   }
@@ -100,19 +105,11 @@ export default function StockAdjustModal({ product, actor, onClose, onDone }: { 
             실사 조정<span className="block text-xs font-normal">재고 맞추기</span>
           </button>
         </div>
-        <div>
-          <label className="block text-xs font-medium text-gray-600 mb-1">{mode === 'in' ? '입고 수량' : '실제 재고 수량'}</label>
-          <input inputMode="numeric" value={qty} onChange={e => setQty(e.target.value)} placeholder="0" aria-label={mode === 'in' ? '입고 수량' : '실제 재고 수량'} autoFocus
-            className="w-full px-3 py-2.5 text-sm border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#1a3a8f]/30" />
-          <p className="text-xs text-gray-400 mt-1">
-            {qty && n === null ? <span className="text-rose-600">숫자만 입력하세요</span> : <>저장 후 재고: <b className={previewStock !== null && previewStock <= product.minStock ? 'text-red-600' : 'text-gray-700'}>{previewStock ?? product.stock}{product.unit}</b></>}
-          </p>
-        </div>
         {mode === 'in' && (
           <div className="grid grid-cols-2 gap-2">
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1">프로모션</label>
-              <select value={promo} onChange={e => { setPromo(e.target.value); setBonusRaw(''); }} aria-label="프로모션" className="w-full px-3 py-2 text-sm border border-gray-200 rounded-xl bg-white">
+              <select value={promo} onChange={e => choosePromo(e.target.value)} aria-label="프로모션" className="w-full px-3 py-2.5 text-sm border border-gray-200 rounded-xl bg-white">
                 <option value="">없음</option>
                 {PROMO_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
               </select>
@@ -120,51 +117,59 @@ export default function StockAdjustModal({ product, actor, onClose, onDone }: { 
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1">증정 수량</label>
               <input inputMode="numeric" value={bonusRaw !== '' ? bonusRaw : bonus ? String(bonus) : ''} onChange={e => setBonusRaw(e.target.value)} placeholder="0" aria-label="증정 수량"
-                className="w-full px-3 py-2 text-sm border border-gray-200 rounded-xl" />
+                className="w-full px-3 py-2.5 text-sm border border-gray-200 rounded-xl" />
             </div>
           </div>
         )}
+        <div>
+          <label className="block text-xs font-medium text-gray-600 mb-1">{mode === 'in' ? '구매 수량 (돈 내고 산 수량)' : '실제 재고 수량'}</label>
+          <input inputMode="numeric" value={qty} onChange={e => setQty(e.target.value)} placeholder="0" aria-label={mode === 'in' ? '구매 수량' : '실제 재고 수량'} autoFocus
+            className="w-full px-3 py-2.5 text-sm border border-gray-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#1a3a8f]/30" />
+          {qty && n === null && <p className="text-xs text-rose-600 mt-1">숫자만 입력하세요</p>}
+        </div>
+        {mode === 'in' ? (
+          <div className="p-3 rounded-xl bg-[#1a3a8f]/5 border border-[#1a3a8f]/15" data-testid="receive-total">
+            <p className="text-base text-gray-800">총 입고 <b className="text-lg text-[#1a3a8f]">{inQty}{product.unit}</b>
+              {bonus ? <span className="text-sm text-gray-600"> = 구매 {n ?? 0} + 증정 {bonus}</span> : null}</p>
+            <p className="text-xs text-gray-600 mt-0.5">저장 후 재고 <b className={previewStock !== null && previewStock <= product.minStock ? 'text-red-600' : 'text-gray-700'}>{previewStock ?? product.stock}{product.unit}</b></p>
+          </div>
+        ) : (
+          <p className="text-xs text-gray-400 -mt-2">저장 후 재고: <b className={previewStock !== null && previewStock <= product.minStock ? 'text-red-600' : 'text-gray-700'}>{previewStock ?? product.stock}{product.unit}</b></p>
+        )}
         {mode === 'in' && (
           <div className="space-y-3 p-3 bg-slate-50 rounded-xl">
-            <label className="flex items-center gap-2 text-sm text-gray-700">
-              <input type="checkbox" checked={logExpense} onChange={e => setLogExpense(e.target.checked)} />
-              매입 비용을 지출 원장에 기록 (손익계산서 원가)
-            </label>
-            {logExpense && (
-              <>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-xs font-medium text-gray-600 mb-1">매입 단가(원)</label>
-                    <input inputMode="numeric" value={unitCost} onChange={e => setUnitCost(e.target.value)} placeholder="0" aria-label="매입 단가"
-                      className="w-full px-3 py-2 text-sm border border-gray-200 rounded-xl" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-gray-600 mb-1">매입일</label>
-                    <input type="date" value={expenseDate} onChange={e => setExpenseDate(e.target.value)} aria-label="매입일" className="w-full px-3 py-2 text-sm border border-gray-200 rounded-xl" />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-gray-600 mb-1">지불 수단</label>
-                    <select value={paymentMethod} onChange={e => setPaymentMethod(e.target.value as PaymentMethod)} aria-label="지불 수단" className="w-full px-3 py-2 text-sm border border-gray-200 rounded-xl bg-white">
-                      {methods.map(m => <option key={m} value={m}>{m}</option>)}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-gray-600 mb-1">거래처</label>
-                    <input value={vendor} onChange={e => setVendor(e.target.value)} placeholder="예: OO코스메틱" aria-label="거래처" className="w-full px-3 py-2 text-sm border border-gray-200 rounded-xl" />
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-gray-600 mb-1">매입 금액(원) — 비우면 단가 × 구매 수량(증정 제외)</label>
-                  <input inputMode="numeric" value={amountRaw} onChange={e => setAmountRaw(e.target.value)} placeholder={n !== null && cost !== null ? String(n * cost) : '직접 입력'} aria-label="매입 금액"
-                    className="w-full px-3 py-2 text-sm border border-gray-200 rounded-xl" />
-                </div>
-                <p className="text-xs text-gray-500">
-                  매입 합계 <b className="text-gray-800">{formatPrice(total)}</b>
-                  {bonus ? ` · 증정 ${bonus}${product.unit}은 금액에 넣지 않음(재고에는 ${inQty}${product.unit} 입고)` : ''}
-                  {cost !== null && cost > 0 && cost !== product.cost ? ' · 제품 원가도 이 단가로 갱신' : ''}
-                </p>
-              </>
-            )}
+            <p className="text-sm font-medium text-gray-700">매입 비용 <span className="text-rose-700">(필수)</span> <span className="text-xs font-normal text-gray-500">— 지출 원장·손익계산서 원가에 기록</span></p>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-xs font-medium text-gray-600 mb-1">매입 단가(원)</label>
+                <input inputMode="numeric" value={unitCost} onChange={e => setUnitCost(e.target.value)} placeholder="0" aria-label="매입 단가"
+                  className="w-full px-3 py-2 text-sm border border-gray-200 rounded-xl" />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-600 mb-1">매입일</label>
+                <input type="date" value={expenseDate} onChange={e => setExpenseDate(e.target.value)} aria-label="매입일" className="w-full px-3 py-2 text-sm border border-gray-200 rounded-xl" />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-600 mb-1">지불 수단</label>
+                <select value={paymentMethod} onChange={e => setPaymentMethod(e.target.value as PaymentMethod)} aria-label="지불 수단" className="w-full px-3 py-2 text-sm border border-gray-200 rounded-xl bg-white">
+                  {methods.map(m => <option key={m} value={m}>{m}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-600 mb-1">거래처</label>
+                <input value={vendor} onChange={e => setVendor(e.target.value)} placeholder="예: OO코스메틱" aria-label="거래처" className="w-full px-3 py-2 text-sm border border-gray-200 rounded-xl" />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1">매입 금액(원) — 비우면 단가 × 구매 수량(증정 제외)</label>
+              <input inputMode="numeric" value={amountRaw} onChange={e => setAmountRaw(e.target.value)} placeholder={n !== null && cost !== null ? String(n * cost) : '직접 입력'} aria-label="매입 금액"
+                className="w-full px-3 py-2 text-sm border border-gray-200 rounded-xl" />
+            </div>
+            <p className="text-xs text-gray-500">
+              매입 합계 <b className={total > 0 ? 'text-gray-800' : 'text-rose-700'}>{formatPrice(total)}</b>
+              {bonus ? ` · 증정 ${bonus}${product.unit}은 금액에 넣지 않음` : ''}
+              {cost !== null && cost > 0 && cost !== product.cost ? ' · 제품 원가도 이 단가로 갱신' : ''}
+            </p>
           </div>
         )}
         {/* 메모·이유는 재고 원장 행에 남는다(입고는 지출 기록에도) (145) */}

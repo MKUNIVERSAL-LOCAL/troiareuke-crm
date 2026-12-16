@@ -114,7 +114,7 @@ test('모바일 폭에서도 주요 모달·상세 창에 serious·critical 접�
   await expect(page.getByText('모바일세럼').filter({ visible: true }).first()).toBeVisible({ timeout: 10_000 });
   await step('m/products 입고·조정', async () => {
     await page.getByRole('button', { name: '모바일세럼 입고·조정' }).click();
-    await expect(page.getByLabel('입고 수량')).toBeVisible();
+    await expect(page.getByLabel('구매 수량')).toBeVisible();
   });
   await dialog('재고 입고·조정').getByRole('button', { name: '닫기', exact: true }).click();
   await expect(dialog('재고 입고·조정')).toHaveCount(0);

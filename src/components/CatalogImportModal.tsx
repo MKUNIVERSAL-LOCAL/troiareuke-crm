@@ -8,7 +8,7 @@ import { todayISO, formatPrice } from '../lib/format';
 import { getAllPaymentMethods } from '../lib/paymentMethods';
 import { notify } from '../lib/notify';
 import { BRAND_CATALOG, catalogCategory, type CatalogBrand, type CatalogItem } from '../data/brandCatalog';
-import { PROMO_OPTIONS, bonusFor } from '../lib/promoReceive';
+import { PROMO_OPTIONS, bonusFor, promoBuyBase } from '../lib/promoReceive';
 import type { Product, PaymentMethod } from '../types';
 
 interface Row { checked: boolean; buy: string; promo: string; bonus: string; cost: string; amount: string }
@@ -35,7 +35,6 @@ export default function CatalogImportModal({ actor, onClose, onDone }: { actor?:
   const [rows, setRows] = useState<Record<string, Row>>({});
   const [date, setDate] = useState(todayISO());
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('계좌이체');
-  const [logExpense, setLogExpense] = useState(true);
   const [saving, setSaving] = useState(false);
   const methods = getAllPaymentMethods().filter(m => m !== '혼합');
   const existing = useMemo(() => ProductStore.getAll(), []);
@@ -48,7 +47,12 @@ export default function CatalogImportModal({ actor, onClose, onDone }: { actor?:
   const rowOf = (code: string) => rows[code] ?? EMPTY;
   const patch = (code: string, p: Partial<Row>) => setRows(prev => {
     const next = { ...(prev[code] ?? EMPTY), ...p };
-    if (p.buy !== undefined && digits(p.buy)) next.checked = true; // 수량을 넣으면 자동 선택
+    // 프로모션을 고르면 구매 수량을 기준 수량(10+5 → 10)으로 채운다 — 비어 있거나 직전 프로모션 기준 그대로일 때만 (오너 12-16)
+    if (p.promo !== undefined) {
+      const prevBase = promoBuyBase(prev[code]?.promo), base = promoBuyBase(p.promo);
+      if (base !== null && (next.buy.trim() === '' || (prevBase !== null && digits(next.buy) === prevBase))) next.buy = String(base);
+    }
+    if (digits(next.buy)) next.checked = true; // 수량이 있으면 자동 선택
     return { ...prev, [code]: next };
   });
   /** 증정 수량: 직접 고친 값이 있으면 그 값, 아니면 프로모션 비율로 계산 */
@@ -77,8 +81,13 @@ export default function CatalogImportModal({ actor, onClose, onDone }: { actor?:
       if (r.cost.trim() && digits(r.cost) === null) { notify(`${i.name}: 원가는 숫자만 입력해주세요.`); return; }
       if (r.amount.trim() && digits(r.amount) === null) { notify(`${i.name}: 매입 금액은 숫자만 입력해주세요.`); return; }
     }
-    const anyExpense = logExpense && selected.some(i => (amountOf(rowOf(i.code)) ?? 0) > 0);
-    if (anyExpense) {
+    // 입고하는 상품은 매입 비용 필수(오너 12-16 "매입비용은 무조건 입력") — 체크만 한 등록 전용 행은 제외
+    for (const i of selected) {
+      const r = rowOf(i.code);
+      const qty = (digits(r.buy) ?? 0) + (bonusOf(r) ?? 0);
+      if (qty > 0 && !((amountOf(r) ?? 0) > 0)) { notify(`${i.name}: 매입 비용을 입력해주세요 — 원가 또는 매입 금액(필수).`); return; }
+    }
+    if (selected.some(i => (amountOf(rowOf(i.code)) ?? 0) > 0)) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { notify('매입일을 선택해주세요.'); return; }
       const blocked = monthCloseBlock(date); if (blocked) { notify.error(blocked); return; } // 월 마감 잠금 (147)
     }
@@ -106,7 +115,7 @@ export default function CatalogImportModal({ actor, onClose, onDone }: { actor?:
       const updated = ProductStore.update(fresh.id, { stock: fresh.stock + qty, ...(unitCost !== null && unitCost !== fresh.cost ? { cost: unitCost } : {}) });
       if (!updated) { failed += 1; continue; }
       let expenseId: string | undefined;
-      if (logExpense && amount !== null && amount > 0) {
+      if (amount !== null && amount > 0) {
         expenseId = ExpenseStore.save({
           expenseDate: date, category: '제품 매입', vendor: item.brand,
           description: `${item.name} ${qty}개 입고${bonus > 0 ? ` (구매 ${buy} + 증정 ${bonus})` : ''}`,
@@ -187,7 +196,7 @@ export default function CatalogImportModal({ actor, onClose, onDone }: { actor?:
                     </td>
                     <td className="p-2"><input inputMode="numeric" value={r.bonus !== '' ? r.bonus : bonus ? String(bonus) : ''} onChange={e => patch(item.code, { bonus: e.target.value })} aria-label={`${item.name} 증정 수량`} placeholder="0" className={input} /></td>
                     <td className="p-2 text-right tabular-nums text-gray-700" aria-label={`${item.name} 입고 합계`}>{qty > 0 ? `${qty}개` : '—'}</td>
-                    <td className="p-2"><input inputMode="numeric" value={r.cost} onChange={e => patch(item.code, { cost: e.target.value })} aria-label={`${item.name} 원가`} placeholder={p && p.cost ? String(p.cost) : '선택'} className={input} /></td>
+                    <td className="p-2"><input inputMode="numeric" value={r.cost} onChange={e => patch(item.code, { cost: e.target.value })} aria-label={`${item.name} 원가`} placeholder={p && p.cost ? String(p.cost) : '필수'} className={input} /></td>
                     <td className="p-2"><input inputMode="numeric" value={r.amount} onChange={e => patch(item.code, { amount: e.target.value })} aria-label={`${item.name} 매입 금액`} placeholder={autoAmount !== null ? autoAmount.toLocaleString('ko-KR') : '자동'} className={input} /></td>
                   </tr>
                 );
@@ -198,12 +207,7 @@ export default function CatalogImportModal({ actor, onClose, onDone }: { actor?:
         </div>
 
         <div className="flex flex-wrap items-end gap-3 p-3 bg-slate-50 rounded-xl">
-          <label className="flex items-center gap-2 text-sm text-gray-700">
-            <input type="checkbox" checked={logExpense} onChange={e => setLogExpense(e.target.checked)} />
-            매입 금액을 지출 원장에 기록 (손익계산서 매입)
-          </label>
-          {logExpense && (
-            <>
+          <p className="w-full text-sm text-gray-700">매입 금액은 지출 원장에 <b>제품 매입</b>으로 기록됩니다(손익계산서 매입) — 입고하는 상품은 원가 또는 매입 금액이 <b className="text-rose-700">필수</b>입니다.</p>
               <div>
                 <label className="block text-xs font-medium text-gray-600 mb-1">매입일</label>
                 <input type="date" value={date} onChange={e => setDate(e.target.value)} aria-label="매입일" className="px-3 py-2 text-sm border border-gray-200 rounded-xl" />
@@ -214,8 +218,6 @@ export default function CatalogImportModal({ actor, onClose, onDone }: { actor?:
                   {methods.map(m => <option key={m} value={m}>{m}</option>)}
                 </select>
               </div>
-            </>
-          )}
         </div>
 
         <div className="flex gap-2">

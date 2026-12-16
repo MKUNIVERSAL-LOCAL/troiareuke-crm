@@ -27,3 +27,8 @@ export function bonusFor(buyQty: number, promo: string | undefined | null): numb
   return Math.floor((buyQty * p.bonus) / p.buy);
 }
 
+
+/** 프로모션의 기준 구매 수량('10+5' → 10). 프로모션을 고르면 구매 수량 칸을 이 값으로 채운다(오너 12-16). 없으면 null */
+export function promoBuyBase(promo: string | undefined | null): number | null {
+  return parsePromo(promo)?.buy ?? null;
+}

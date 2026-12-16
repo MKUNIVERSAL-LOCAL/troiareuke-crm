@@ -28,7 +28,7 @@ test('입고·판매·실사·취소가 재고 이력에 남고 원장 합계가
   // 입고 5 (단가 5,000 → 지출 25,000)
   await page.getByTestId('product-row').filter({ hasText: '앰플' }).filter({ visible: true }).first().getByRole('button', { name: '앰플 입고·조정' }).click();
   const adj = dialog(page, '재고 입고·조정');
-  await adj.getByLabel('입고 수량').fill('5');
+  await adj.getByLabel('구매 수량').fill('5');
   await adj.getByLabel('매입 단가').fill('5000');
   await adj.getByLabel('메모').fill('11월 발주');
   await adj.getByRole('button', { name: '입고 저장' }).click();

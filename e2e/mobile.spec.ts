@@ -114,7 +114,7 @@ test('모바일 폭에서 가입·온보딩·핵심 화면이 가로 넘침 없�
   // 재고 입고 — 5개 입고(매입 단가 10,000원)하면 재고 15, 지출 원장에 제품 매입 50,000원 (2026-11-18)
   await productCards.getByRole('button', { name: '모바일세럼 입고·조정' }).click();
   const stockDialog = page.getByRole('dialog', { name: '재고 입고·조정' });
-  await stockDialog.getByLabel('입고 수량').fill('5');
+  await stockDialog.getByLabel('구매 수량').fill('5');
   await stockDialog.getByLabel('매입 단가').fill('10000');
   await stockDialog.getByRole('button', { name: '입고 저장' }).click();
   await expect(stockDialog).toHaveCount(0);
