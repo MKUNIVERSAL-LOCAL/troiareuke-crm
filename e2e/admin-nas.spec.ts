@@ -290,3 +290,81 @@ test('어드민 고객 인사이트: 지점·지역·전체 집계와 연령대�
   const unexpected = [...new Set(unmocked)].filter(p => !p.startsWith('/api/data/') && p !== '/api/ai/status');
   expect(unexpected, '흉내 내지 않은 서버 경로').toEqual([]);
 });
+
+// ── 샵별 상세 통계 (12-16 오너 요청) — 기간 단위·직전 기간 증감·지점 상세(직원·순위), 승인 대기 지점 제외 ──
+test('어드민 샵별 상세 통계: 월·분기 비교, 지점 상세의 직원별 실적과 인기 프로그램·제품', async ({ page }) => {
+  test.slow();
+  await mockNas(page);
+  const zero = { customers: { total: 0, new30d: 0 }, revenue: { total: 0, refunded: 0, paymentCount: 0 }, revenueMonthly: [], revenueDaily: [], reservations: { total: 0, completed: 0, upcoming: 0 }, treatments: 0 };
+  await page.route(`${API}/api/admin/analytics`, route => json(route, { generatedAt: '2026-12-16T00:00:00.000Z', branches: [
+    { ...zero, branchId: 'b-gn', branchName: '강남점' }, { ...zero, branchId: 'b-pg', branchName: '판교점' }, { ...zero, branchId: 'b-pending', branchName: '신청만한점' },
+  ] }));
+  const now = new Date();
+  const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const pm = `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, '0')}`;
+  const DATA: Record<string, Record<string, Record<string, unknown>[]>> = {
+    'b-gn': {
+      payments: [
+        { id: 'p1', payment_date: `${ym}-01`, amount: 300000, status: 'completed', type: 'program' },
+        { id: 'p2', payment_date: `${pm}-10`, amount: 200000, status: 'completed', type: 'program' },
+      ],
+      customer_programs: [{ id: 'cp1', customer_id: 'c1', program_name: '아르케RX', price_paid: 300000, total_sessions: 10, used_sessions: 2, purchase_date: `${ym}-01` }],
+      treatment_logs: [
+        { id: 't1', customer_id: 'c1', treatment_date: `${pm}-20`, customer_program_id: 'cp1', sessions_used: 1, staff_name: '김실장' },
+        { id: 't2', customer_id: 'c1', treatment_date: `${ym}-01`, customer_program_id: 'cp1', sessions_used: 1, staff_name: '김실장', program_name: '아르케RX' },
+      ],
+      reservations: [{ id: 'r1', date: `${ym}-01`, status: 'completed', staff_name: '김실장' }, { id: 'r2', date: `${ym}-01`, status: 'noshow' }],
+      product_sales: [{ id: 's1', sale_date: `${ym}-01`, product_name: '아쿠아포린 크림', quantity: 2, total_price: 80000, staff_name: '박원장' }],
+      customers: [{ id: 'c1', name: '비밀고객일', registered_at: `${pm}-01` }],
+    },
+    'b-pg': {
+      payments: [{ id: 'p1', payment_date: `${ym}-01`, amount: 100000, status: 'completed', type: 'single_treatment' }],
+      customer_programs: [], treatment_logs: [], reservations: [], product_sales: [], customers: [],
+    },
+  };
+  const read: string[] = [];
+  await page.route(`${API}/api/admin/data/**`, route => {
+    const [, , , , branchId, collection] = new URL(route.request().url()).pathname.split('/');
+    read.push(`${branchId}/${collection}`);
+    const rows = (DATA[branchId]?.[collection] ?? []).map(d => ({ id: String(d.id), updatedAt: '2026-12-16T00:00:00.000Z', data: d }));
+    return json(route, { total: rows.length, rows });
+  });
+
+  await adminLogin(page);
+  await expect(page).toHaveURL(/\/admin\/dashboard/, { timeout: 15_000 });
+  await page.getByRole('link', { name: '샵별 상세 통계' }).click();
+  const root = page.getByTestId('branch-stats');
+  const table = root.getByTestId('branch-stats-table');
+  await expect(table.getByTestId('branch-stats-row')).toHaveCount(2, { timeout: 15_000 });
+  expect(read.some(r => r.startsWith('b-pending/')), '승인 대기 지점은 읽지 않는다').toBe(false);
+
+  // 이달: 강남 매출 30만(지난달 20만 → ▲50%), 관리 매출 3만, 제품 8만, 노쇼율 50%, 회원권 잔액 8회 × 3만 = 24만, 재방문 1
+  const gn = table.getByTestId('branch-stats-row').filter({ hasText: '강남점' });
+  await expect(gn).toContainText('300,000원');
+  await expect(gn).toContainText('50%');
+  await expect(gn).toContainText('30,000원');
+  await expect(gn).toContainText('80,000원');
+  await expect(gn).toContainText('240,000원');
+  await expect(gn).toContainText('0명 · 1명');
+  await expect(table.getByTestId('branch-stats-total')).toContainText('400,000원');
+
+  // 지점 상세 — 직원별 실적, 인기 프로그램·제품
+  await gn.getByRole('button', { name: '강남점' }).click();
+  const detail = root.getByTestId('branch-detail');
+  await expect(detail.getByTestId('staff-table')).toContainText('김실장');
+  await expect(detail.getByTestId('staff-table')).toContainText('박원장');
+  await expect(detail.getByRole('region', { name: '인기 프로그램 (관리 매출)' })).toContainText('아르케RX');
+  await expect(detail.getByRole('region', { name: '인기 제품 (판매 금액)' })).toContainText('아쿠아포린 크림');
+  await expect(root).not.toContainText('비밀고객'); // 고객 이름은 나오지 않는다
+
+  // 지난달로 옮기면 강남 매출 20만, 관리 매출 3만(11월 차감 1회)
+  await root.getByRole('button', { name: '이전 기간' }).click();
+  await expect(gn).toContainText('200,000원');
+  // 년 단위 — 기간 이름이 연도로 바뀐다
+  await root.getByRole('button', { name: '년', exact: true }).click();
+  await expect(root.getByTestId('branch-stats-period')).toHaveText(/^\d{4}년$/);
+
+  const unexpected = [...new Set(unmocked)].filter(p => !p.startsWith('/api/data/') && p !== '/api/ai/status');
+  expect(unexpected, '흉내 내지 않은 서버 경로').toEqual([]);
+});

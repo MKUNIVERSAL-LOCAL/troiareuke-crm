@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { formatPrice, formatWon, formatPhoneInput, matchesSearch, parseISODate, formatDateTime, formatLocalDate, localISODate, formatDate, toManwon, toISODate, previousMonth } from '../src/lib/format';
 import { splitPercent } from '../src/lib/percent';
 import { careRevenueRows, careRevenueTotal } from '../src/lib/careRevenueRule';
+import { branchStats, periodRange, previousRange, shiftAnchor, changeRate } from '../src/lib/branchStatsRule';
 import { renameTagInSegments } from '../src/lib/segmentFilterRule';
 import { summarizeRebook, describeRebookSummary, entriesInMonth, sanitizeRebookLog, trimRebookLog, rebookKey, MAX_REBOOK_LOG, type RebookLogEntry, entryDay } from '../src/lib/rebookStatsRule';
 import { reasonOptions, labelFor, isPresetReason, normalizeReasonText, summarizeReasons, describeReasonSummary, compareReasonMonths, describeReasonTrend, reasonLines, summaryMonths, MAX_REASON_TEXT } from '../src/lib/cancelReasonRule';
@@ -3423,4 +3424,53 @@ test('카카오 주소 붙여 넣기 변형 (12-08 리뷰 LOW)', () => {
   expect(normalizeChannelUrl('www.pf.kakao.com/_AbC123/posts/1234')).toBe('https://pf.kakao.com/_AbC123');
   expect(normalizeChannelUrl('https://pf.kakao.com.evil.example/_AbC123')).toBeNull();
   expect(normalizeOpenchatUrl('https://open.kakao.com/o/gXyZ1234?ref=x')).toBe('https://open.kakao.com/o/gXyZ1234');
+});
+
+test('샵별 상세 통계 규칙 (12-16) — 기간·직전 기간·매출·관리 매출·노쇼율·재방문·직원·순위', () => {
+  expect(periodRange('month', '2026-12-16')).toEqual({ from: '2026-12-01', to: '2026-12-31', label: '2026년 12월' });
+  expect(periodRange('quarter', '2026-11-03')).toEqual({ from: '2026-10-01', to: '2026-12-31', label: '2026년 4분기' });
+  expect(periodRange('day', '2026-03-01').label).toBe('2026년 3월 1일');
+  expect(previousRange('month', '2026-03-31')).toMatchObject({ from: '2026-02-01', to: '2026-02-28' }); // 달 끝 넘침 없음
+  expect(previousRange('day', '2026-01-01')).toMatchObject({ from: '2025-12-31' });
+  expect(previousRange('year', '2026-06-10')).toMatchObject({ from: '2025-01-01', to: '2025-12-31' });
+  expect(shiftAnchor('quarter', '2026-12-16', 1)).toBe('2027-03-01');
+  const raw = {
+    branchId: 'b', branchName: '강남점',
+    payments: [
+      { id: 'p1', payment_date: '2026-12-02', amount: 300000, status: 'completed', type: 'program', discount_amount: 10000 },
+      { id: 'p2', paymentDate: '2026-12-05', amount: 50000, status: 'completed', type: 'product' }, // 옛 camelCase 행
+      { id: 'p3', payment_date: '2026-12-06', amount: 20000, status: 'refunded', type: 'other' },
+      { id: 'p4', payment_date: '2026-11-30', amount: 999999, status: 'completed', type: 'other' }, // 기간 밖
+    ],
+    customerPrograms: [{ id: 'cp1', customer_id: 'c1', program_name: '아르케RX', price_paid: 300000, total_sessions: 10, used_sessions: 3, purchase_date: '2026-12-02' }],
+    treatments: [
+      { id: 't0', customer_id: 'c1', treatment_date: '2026-11-20', customer_program_id: 'cp1', sessions_used: 1, staff_name: '김실장' },
+      { id: 't1', customer_id: 'c1', treatment_date: '2026-12-03', customer_program_id: 'cp1', sessions_used: 1, staff_name: '김실장', program_name: '아르케RX' },
+      { id: 't2', customer_id: 'c2', treatment_date: '2026-12-04', customer_program_id: 'cp1', sessions_used: 1, staff_name: '' },
+    ],
+    reservations: [
+      { id: 'r1', date: '2026-12-03', status: 'completed', staff_name: '김실장' },
+      { id: 'r2', date: '2026-12-04', status: 'noshow' }, { id: 'r3', date: '2026-12-05', status: 'cancelled' }, { id: 'r4', date: '2026-12-20', status: 'confirmed' },
+    ],
+    productSales: [{ id: 's1', sale_date: '2026-12-05', product_name: '앰플', quantity: 2, total_price: 50000, staff_name: '박원장' }],
+    customers: [{ id: 'c2', registered_at: '2026-12-04T10:00:00Z' }, { id: 'c1', registered_at: '2026-10-01' }],
+  };
+  const s = branchStats(raw, periodRange('month', '2026-12-16'));
+  expect([s.revenue, s.refunded, s.paymentCount, s.avgTicket, s.discount]).toEqual([350000, 20000, 2, 175000, 10000]);
+  expect(s.revenueByType).toEqual({ program: 300000, product: 50000, treatment: 0, other: 0 });
+  expect([s.careRevenue, s.careSessions]).toEqual([60000, 2]); // 회당 3만원 × 이달 2회(11월 1회는 제외)
+  expect([s.passSold, s.passSoldCount, s.passBalance]).toEqual([300000, 1, 210000]); // 남은 7회 × 3만원
+  expect([s.productSales, s.productQty]).toEqual([50000, 2]);
+  expect([s.reservations, s.completed, s.noshow, s.cancelled, s.noshowRate, s.cancelRate]).toEqual([4, 1, 1, 1, 0.25, 0.25]);
+  expect([s.newCustomers, s.visitors, s.returning]).toEqual([1, 2, 1]); // c1 은 11월에도 시술 → 재방문
+  expect(s.staff.map(x => [x.name, x.treatments, x.careRevenue, x.productSales, x.reservationsDone])).toEqual([
+    ['박원장', 0, 0, 50000, 0], ['김실장', 1, 30000, 0, 1], ['미지정', 1, 30000, 0, 0],
+  ]);
+  expect(s.topPrograms).toEqual([{ label: '아르케RX', count: 2, amount: 60000 }]); // 기록에 이름이 없으면 회차권 이름으로
+  expect(s.topProducts).toEqual([{ label: '앰플', count: 2, amount: 50000 }]);
+  const empty = branchStats(raw, periodRange('day', '2026-12-25'));
+  expect([empty.noshowRate, empty.avgTicket, empty.revenue]).toEqual([null, 0, 0]); // 예약 없으면 0% 로 꾸미지 않는다
+  expect(changeRate(150, 100)).toBe(50);
+  expect(changeRate(50, 100)).toBe(-50);
+  expect(changeRate(10, 0)).toBeNull();
 });

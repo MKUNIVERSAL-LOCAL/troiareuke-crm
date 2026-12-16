@@ -14,7 +14,7 @@ const MAX_ROWS_PER_COLLECTION = 20_000;
 // 서버 정렬은 updated_at 하나뿐이라(같은 트랜잭션에 저장된 행은 시각이 같다) OFFSET 으로 넘기면 같은 행을 두 번 읽거나
 // 건너뛸 수 있다 — 읽는 중에 지점이 기록을 고쳐도 그렇다. id 로 중복을 지우고, 모자라면 '일부만 집계'로 알린다 (리뷰 MED-1).
 // 서버에 ORDER BY updated_at DESC, id 를 더하는 근본 고침은 서버 재배포 때 함께(NEXT-ACTION).
-async function readAll(branchId: string, collection: string): Promise<{ rows: Row[]; truncated: boolean }> {
+export async function readAll(branchId: string, collection: string): Promise<{ rows: Row[]; truncated: boolean }> {
   const byId = new Map<string, Row>();
   let offset = 0;
   let total = 0;
@@ -36,8 +36,10 @@ export interface InsightsLoadResult {
   loadedAt: string;
 }
 
-/** 모든 지점의 고객·상담·시술·회차권 행을 읽는다. onProgress(끝난 지점 수, 전체) */
-export async function loadInsightsData(onProgress?: (done: number, total: number) => void): Promise<InsightsLoadResult> {
+export interface BranchTarget { branchId: string; branchName: string; address: string | null }
+
+/** 집계 대상 지점 — 승인된 계정이 있는 지점만(신청만 하고 승인 전·거부된 지점 제외). 샵별 상세 통계도 같은 기준을 쓴다 */
+export async function loadApprovedBranches(): Promise<BranchTarget[]> {
   const [{ branches }, users] = await Promise.all([fetchAdminAnalytics(), adminListUsers()]);
   // 지점 주소 — 지점 관리자(또는 그 지점의 아무 계정)가 가입 때 적은 매장 주소
   const addressOf = new Map<string, string>();
@@ -47,7 +49,16 @@ export async function loadInsightsData(onProgress?: (done: number, total: number
   }
   // 승인된 계정이 있는 지점만 — 신청만 하고 승인 전·거부된 지점이 집계에 섞이지 않게(8차 어드민 점검과 같은 기준)
   const approved = new Set(users.filter(u => u.status === undefined || u.status === 'approved').map(u => u.branchId || u.id));
-  const targets = branches.filter(b => approved.has(b.branchId));
+  return branches.filter(b => approved.has(b.branchId)).map(b => ({
+    branchId: b.branchId,
+    branchName: b.branchName || b.branchId.slice(0, 8),
+    address: addressOf.get(b.branchId) ?? null,
+  }));
+}
+
+/** 모든 지점의 고객·상담·시술·회차권 행을 읽는다. onProgress(끝난 지점 수, 전체) */
+export async function loadInsightsData(onProgress?: (done: number, total: number) => void): Promise<InsightsLoadResult> {
+  const targets = await loadApprovedBranches();
   const out: BranchRaw[] = [];
   const truncated: string[] = [];
   let done = 0;
@@ -59,12 +70,12 @@ export async function loadInsightsData(onProgress?: (done: number, total: number
       readAll(b.branchId, 'treatment_logs'),
       readAll(b.branchId, 'customer_programs'),
     ]);
-    const name = b.branchName || b.branchId.slice(0, 8);
+    const name = b.branchName;
     if ([customers, consultations, treatments, customerPrograms].some(x => x.truncated)) truncated.push(name);
     out.push({
       branchId: b.branchId,
       branchName: name,
-      address: addressOf.get(b.branchId) ?? null,
+      address: b.address,
       customers: customers.rows,
       consultations: consultations.rows,
       treatments: treatments.rows,

@@ -64,6 +64,14 @@ test('흉내 서버에서 어드민 창을 열어도 serious·critical 접근성
   await page.getByRole('dialog', { name: /구독 수정/ }).getByRole('button', { name: '취소', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
 
+  // ── 샵별 상세 통계(12-16): 비교표와 지점 상세 ──
+  await page.route('https://crm-api.mkcorp.familyds.com/api/admin/analytics', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ generatedAt: '2026-12-16T00:00:00.000Z', branches: [{ branchId: 'b-gn', branchName: '강남점', customers: { total: 1, new30d: 0 }, revenue: { total: 0, refunded: 0, paymentCount: 0 }, revenueMonthly: [], revenueDaily: [], reservations: { total: 0, completed: 0, upcoming: 0 }, treatments: 0 }] }) }));
+  await page.goto('/admin/statistics?view=branches');
+  await expect(page.getByTestId('branch-stats-table')).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId('branch-stats-row').first().getByRole('button').click();
+  await expect(page.getByTestId('branch-detail')).toBeVisible();
+  await scan(page, '/admin/statistics?view=branches', rows);
+
   // ── AI 서비스: 크레딧 지급 창 ──
   await page.goto('/admin/subscriptions?view=ai');
   await expect(page.getByTestId('admin-ai-service')).toBeVisible({ timeout: 15_000 });
