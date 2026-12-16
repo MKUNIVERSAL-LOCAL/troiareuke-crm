@@ -13,6 +13,7 @@
  *  - 영업시간 = 그 달(이달이면 오늘까지) 휴무·지정 휴일이 아닌 날의 (마감 − 오픈) 합(시간). 시간당 매출 = 매출 ÷ 영업시간.
  *  - 월말 예상(예측) = 이달에만: 매출 ÷ 지난 일수 × 그 달 일수.
  */
+import { careRevenueRows, careRevenueTotal } from './careRevenueRule';
 export interface MetricPayment { paymentDate: string; type: 'program' | 'product' | 'single_treatment' | 'other'; status: 'completed' | 'refunded' | 'pending'; amount: number; discountAmount?: number; customerId?: string }
 export interface MetricExpense { expenseDate: string; category: string; amount: number }
 export interface MetricProgram { id: string; pricePaid: number; totalSessions: number | null; usedSessions: number; isCompleted?: boolean; expiryDate?: string }
@@ -104,8 +105,8 @@ export function monthMetrics(i: MonthMetricsInput): MonthMetrics {
   const programSold = inMonth.filter(p => p.type === 'program').reduce((s, p) => s + p.amount, 0);
   const perSession = new Map<string, number>();
   for (const p of i.programs) if (p.totalSessions && p.totalSessions > 0) perSession.set(p.id, p.pricePaid / p.totalSessions);
-  const programRealized = Math.round(i.logs.filter(l => l.customerProgramId && l.treatmentDate.startsWith(i.month))
-    .reduce((s, l) => s + (perSession.get(l.customerProgramId as string) || 0) * Math.max(0, Number(l.sessionsUsed) || 0), 0));
+  // 관리 매출 탭과 같은 줄·같은 반올림 — 탭 합계와 카드 숫자가 같다 (오너 12-16, careRevenueRule)
+  const programRealized = careRevenueTotal(careRevenueRows(i.month, i.logs, i.programs));
   // 줄마다 반올림해서 더한다 — 드릴다운 목록(revenueDrilldownRule)의 줄 합과 카드 숫자가 어긋나면 매장이 둘 다 믿지 않는다 (260)
   const unusedBalance = i.programs.filter(p => !p.isCompleted && p.totalSessions && p.totalSessions > 0 && !(p.expiryDate && p.expiryDate < i.today)) // 만료된 회차권은 더 이상 서비스할 몫이 아니다 (149 리뷰 L-4)
     .reduce((s, p) => s + Math.round(Math.max(0, (p.totalSessions as number) - Math.max(0, p.usedSessions || 0)) * (perSession.get(p.id) || 0)), 0);

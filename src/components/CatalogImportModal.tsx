@@ -8,11 +8,11 @@ import { todayISO, formatPrice } from '../lib/format';
 import { getAllPaymentMethods } from '../lib/paymentMethods';
 import { notify } from '../lib/notify';
 import { BRAND_CATALOG, catalogCategory, type CatalogBrand, type CatalogItem } from '../data/brandCatalog';
-import { PROMO_OPTIONS, bonusFor, effectiveUnitCost, movingAverageCost } from '../lib/promoReceive';
+import { PROMO_OPTIONS, bonusFor } from '../lib/promoReceive';
 import type { Product, PaymentMethod } from '../types';
 
-interface Row { checked: boolean; buy: string; promo: string; bonus: string; amount: string }
-const EMPTY: Row = { checked: false, buy: '', promo: '', bonus: '', amount: '' };
+interface Row { checked: boolean; buy: string; promo: string; bonus: string; cost: string; amount: string }
+const EMPTY: Row = { checked: false, buy: '', promo: '', bonus: '', cost: '', amount: '' };
 type BrandFilter = '전체' | CatalogBrand;
 
 const digits = (raw: string): number | null => {
@@ -25,8 +25,9 @@ const sameName = (a: string, b: string) => a.trim() === b.trim();
  * 본사 상품 적용하기 (오너 2026-12-16) — 트로이몰 트로이아르케·담향 상품을 한 화면에서 등록·입고한다.
  *  - 체크만 하면 재고 0 으로 등록, 구매 수량을 넣으면 등록 + 입고(프로모션 증정 포함).
  *  - 이미 있는 제품(이름이 같은 제품)은 새로 만들지 않고 입고만 더한다.
- *  - 결제 금액을 넣으면 실제 단가(증정 포함) 로 이동평균 원가를 갱신하고, 지출 원장에 '제품 매입'으로 남긴다.
- *    비워 두면 원가·지출은 건드리지 않는다(무상 지원은 0 을 넣으면 원가가 그만큼 내려간다).
+ *  - 원가(구매 1개당)를 넣으면 제품 원가를 그 값으로 바꾸고, 매입 금액 = 원가 × 구매 수량(**증정분은 금액에 넣지 않는다**, 오너 12-16)을
+ *    지출 원장에 '제품 매입'으로 남긴다. 실제 결제가 다르면 매입 금액을 직접 고친다. 둘 다 비우면 원가·지출은 건드리지 않는다.
+ *    손익은 매출(판매 금액) − 지출(제품 매입)로 매출·손익 화면이 계산한다.
  */
 export default function CatalogImportModal({ actor, onClose, onDone }: { actor?: string; onClose: () => void; onDone: () => void }) {
   const [brand, setBrand] = useState<BrandFilter>('전체');
@@ -52,6 +53,12 @@ export default function CatalogImportModal({ actor, onClose, onDone }: { actor?:
   });
   /** 증정 수량: 직접 고친 값이 있으면 그 값, 아니면 프로모션 비율로 계산 */
   const bonusOf = (r: Row) => (r.bonus.trim() !== '' ? digits(r.bonus) : bonusFor(digits(r.buy) ?? 0, r.promo));
+  /** 매입 금액: 직접 고친 값이 있으면 그 값, 아니면 원가 × 구매 수량(증정 제외). 원가도 없으면 null */
+  const amountOf = (r: Row): number | null => {
+    if (r.amount.trim() !== '') return digits(r.amount);
+    const c = r.cost.trim() !== '' ? digits(r.cost) : null;
+    return c === null ? null : c * (digits(r.buy) ?? 0);
+  };
 
   const selected = BRAND_CATALOG.filter(i => rowOf(i.code).checked);
   const allVisibleChecked = visible.length > 0 && visible.every(i => rowOf(i.code).checked);
@@ -67,9 +74,10 @@ export default function CatalogImportModal({ actor, onClose, onDone }: { actor?:
       const r = rowOf(i.code);
       if (r.buy.trim() && digits(r.buy) === null) { notify(`${i.name}: 구매 수량은 숫자만 입력해주세요.`); return; }
       if (r.bonus.trim() && digits(r.bonus) === null) { notify(`${i.name}: 증정 수량은 숫자만 입력해주세요.`); return; }
-      if (r.amount.trim() && digits(r.amount) === null) { notify(`${i.name}: 결제 금액은 숫자만 입력해주세요.`); return; }
+      if (r.cost.trim() && digits(r.cost) === null) { notify(`${i.name}: 원가는 숫자만 입력해주세요.`); return; }
+      if (r.amount.trim() && digits(r.amount) === null) { notify(`${i.name}: 매입 금액은 숫자만 입력해주세요.`); return; }
     }
-    const anyExpense = logExpense && selected.some(i => (digits(rowOf(i.code).amount) ?? 0) > 0);
+    const anyExpense = logExpense && selected.some(i => (amountOf(rowOf(i.code)) ?? 0) > 0);
     if (anyExpense) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { notify('매입일을 선택해주세요.'); return; }
       const blocked = monthCloseBlock(date); if (blocked) { notify.error(blocked); return; } // 월 마감 잠금 (147)
@@ -79,20 +87,23 @@ export default function CatalogImportModal({ actor, onClose, onDone }: { actor?:
     for (const item of selected) {
       const r = rowOf(item.code);
       const buy = digits(r.buy) ?? 0, bonus = bonusOf(r) ?? 0, qty = buy + bonus;
-      const amount = r.amount.trim() ? digits(r.amount) : null;
+      const amount = amountOf(r);
+      const unitCost = r.cost.trim() ? digits(r.cost) : null;
       let product = findProduct(item, ProductStore.getAll());
       if (!product) {
         product = ProductStore.save({
           name: item.name, category: catalogCategory(item), brand: item.brand,
-          price: item.consumerPrice ?? 0, cost: 0, stock: 0, minStock: 0, unit: '개',
+          price: item.consumerPrice ?? 0, cost: unitCost ?? 0, stock: 0, minStock: 0, unit: '개',
           description: `트로이몰 상품코드 ${item.code}`, isActive: true,
         });
         created += 1;
       }
-      if (qty <= 0) continue;
       const fresh = ProductStore.getById(product.id) ?? product;
-      const nextCost = amount !== null ? movingAverageCost(fresh.stock, fresh.cost, qty, amount) : fresh.cost;
-      const updated = ProductStore.update(fresh.id, { stock: fresh.stock + qty, ...(nextCost !== fresh.cost ? { cost: nextCost } : {}) });
+      if (qty <= 0) {
+        if (unitCost !== null && unitCost !== fresh.cost) ProductStore.update(fresh.id, { cost: unitCost }); // 등록만 — 원가만 반영
+        continue;
+      }
+      const updated = ProductStore.update(fresh.id, { stock: fresh.stock + qty, ...(unitCost !== null && unitCost !== fresh.cost ? { cost: unitCost } : {}) });
       if (!updated) { failed += 1; continue; }
       let expenseId: string | undefined;
       if (logExpense && amount !== null && amount > 0) {
@@ -106,7 +117,7 @@ export default function CatalogImportModal({ actor, onClose, onDone }: { actor?:
       const promoNote = r.promo ? `${r.promo} 프로모션` : bonus > 0 ? '증정 포함' : '';
       recordStockMovement({
         product: fresh, kind: 'in', qty, date,
-        ...(amount !== null ? { unitCost: effectiveUnitCost(amount, qty) } : {}),
+        ...(unitCost !== null ? { unitCost } : {}),
         refId: expenseId,
         note: [promoNote, bonus > 0 ? `구매 ${buy} + 증정 ${bonus}` : ''].filter(Boolean).join(' · ') || undefined,
         actor,
@@ -126,7 +137,7 @@ export default function CatalogImportModal({ actor, onClose, onDone }: { actor?:
       <div className="space-y-4">
         <p className="text-sm text-gray-600">
           트로이몰 <b>트로이아르케·담향</b> 상품 {BRAND_CATALOG.length}종입니다. 체크하면 재고 0으로 등록되고, <b>구매 수량</b>을 넣으면 등록과 함께 입고됩니다.
-          프로모션을 고르면 증정 수량이 계산되고, <b>결제 금액</b>을 넣으면 증정분까지 나눈 실제 단가로 원가(이동평균)가 갱신됩니다.
+          프로모션을 고르면 증정 수량이 계산되어 재고에 함께 들어갑니다. <b>원가</b>(1개당)를 넣으면 <b>매입 금액 = 원가 × 구매 수량</b>(증정분 제외)으로 계산되고, 실제 결제가 다르면 매입 금액을 고치세요.
         </p>
         <div className="flex flex-col sm:flex-row gap-2">
           <div className="flex gap-1 p-1 bg-gray-100 rounded-xl w-fit" role="group" aria-label="브랜드">
@@ -140,7 +151,7 @@ export default function CatalogImportModal({ actor, onClose, onDone }: { actor?:
         </div>
 
         <div className="overflow-auto max-h-[50vh] border border-gray-100 rounded-xl">
-          <table className="w-full text-sm min-w-[860px]">
+          <table className="w-full text-sm min-w-[940px]">
             <thead className="bg-gray-50 text-xs text-gray-600 sticky top-0 z-10">
               <tr>
                 <th className="p-2 w-10"><input type="checkbox" checked={allVisibleChecked} onChange={toggleAllVisible} aria-label="보이는 상품 모두 선택" /></th>
@@ -150,8 +161,9 @@ export default function CatalogImportModal({ actor, onClose, onDone }: { actor?:
                 <th className="p-2 w-20">구매 수량</th>
                 <th className="p-2 w-24">프로모션</th>
                 <th className="p-2 w-20">증정 수량</th>
-                <th className="p-2 w-28">결제 금액(원)</th>
-                <th className="p-2 text-right w-24">실제 단가</th>
+                <th className="p-2 text-right w-16">입고 합계</th>
+                <th className="p-2 w-24">원가(1개)</th>
+                <th className="p-2 w-28">매입 금액(원)</th>
               </tr>
             </thead>
             <tbody>
@@ -159,7 +171,7 @@ export default function CatalogImportModal({ actor, onClose, onDone }: { actor?:
                 const r = rowOf(item.code);
                 const p = findProduct(item, existing);
                 const buy = digits(r.buy) ?? 0, bonus = bonusOf(r) ?? 0, qty = buy + bonus;
-                const amount = r.amount.trim() ? digits(r.amount) : null;
+                const autoAmount = r.cost.trim() !== '' && digits(r.cost) !== null ? digits(r.cost)! * buy : null;
                 return (
                   <tr key={item.code} data-testid="catalog-row" className={`border-t border-gray-100 ${r.checked ? 'bg-blue-50/40' : ''}`}>
                     <td className="p-2 text-center"><input type="checkbox" checked={r.checked} onChange={e => patch(item.code, { checked: e.target.checked })} aria-label={`${item.name} 선택`} /></td>
@@ -174,12 +186,13 @@ export default function CatalogImportModal({ actor, onClose, onDone }: { actor?:
                       </select>
                     </td>
                     <td className="p-2"><input inputMode="numeric" value={r.bonus !== '' ? r.bonus : bonus ? String(bonus) : ''} onChange={e => patch(item.code, { bonus: e.target.value })} aria-label={`${item.name} 증정 수량`} placeholder="0" className={input} /></td>
-                    <td className="p-2"><input inputMode="numeric" value={r.amount} onChange={e => patch(item.code, { amount: e.target.value })} aria-label={`${item.name} 결제 금액`} placeholder="선택" className={input} /></td>
-                    <td className="p-2 text-right tabular-nums text-gray-700">{amount !== null && qty > 0 ? formatPrice(effectiveUnitCost(amount, qty)) : '—'}</td>
+                    <td className="p-2 text-right tabular-nums text-gray-700" aria-label={`${item.name} 입고 합계`}>{qty > 0 ? `${qty}개` : '—'}</td>
+                    <td className="p-2"><input inputMode="numeric" value={r.cost} onChange={e => patch(item.code, { cost: e.target.value })} aria-label={`${item.name} 원가`} placeholder={p && p.cost ? String(p.cost) : '선택'} className={input} /></td>
+                    <td className="p-2"><input inputMode="numeric" value={r.amount} onChange={e => patch(item.code, { amount: e.target.value })} aria-label={`${item.name} 매입 금액`} placeholder={autoAmount !== null ? autoAmount.toLocaleString('ko-KR') : '자동'} className={input} /></td>
                   </tr>
                 );
               })}
-              {visible.length === 0 && <tr><td colSpan={9} className="p-6 text-center text-gray-400">검색 결과가 없습니다</td></tr>}
+              {visible.length === 0 && <tr><td colSpan={10} className="p-6 text-center text-gray-400">검색 결과가 없습니다</td></tr>}
             </tbody>
           </table>
         </div>
@@ -187,7 +200,7 @@ export default function CatalogImportModal({ actor, onClose, onDone }: { actor?:
         <div className="flex flex-wrap items-end gap-3 p-3 bg-slate-50 rounded-xl">
           <label className="flex items-center gap-2 text-sm text-gray-700">
             <input type="checkbox" checked={logExpense} onChange={e => setLogExpense(e.target.checked)} />
-            결제 금액을 지출 원장에 기록 (손익계산서 원가)
+            매입 금액을 지출 원장에 기록 (손익계산서 매입)
           </label>
           {logExpense && (
             <>

@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { formatPrice, formatWon, formatPhoneInput, matchesSearch, parseISODate, formatDateTime, formatLocalDate, localISODate, formatDate, toManwon, toISODate, previousMonth } from '../src/lib/format';
 import { splitPercent } from '../src/lib/percent';
+import { careRevenueRows, careRevenueTotal } from '../src/lib/careRevenueRule';
 import { renameTagInSegments } from '../src/lib/segmentFilterRule';
 import { summarizeRebook, describeRebookSummary, entriesInMonth, sanitizeRebookLog, trimRebookLog, rebookKey, MAX_REBOOK_LOG, type RebookLogEntry, entryDay } from '../src/lib/rebookStatsRule';
 import { reasonOptions, labelFor, isPresetReason, normalizeReasonText, summarizeReasons, describeReasonSummary, compareReasonMonths, describeReasonTrend, reasonLines, summaryMonths, MAX_REASON_TEXT } from '../src/lib/cancelReasonRule';
@@ -717,6 +718,11 @@ test('월 매출 지표 — 전월/전년 대비·목표·신규 비중·할인�
   expect(m.discount).toBe(20000);
   expect(m.programSold).toBe(300000);
   expect(m.programRealized).toBe(60000);     // 11월 차감 2회 × 30,000
+  // 관리 매출 탭 줄(오너 12-16) — 같은 규칙, 줄 합 = 카드
+  const care = careRevenueRows('2026-11', logs, programs);
+  expect(care.map(r => r.amount)).toEqual([30000, 30000]);
+  expect(careRevenueTotal(care)).toBe(m.programRealized);
+  expect(careRevenueRows('2026-11', [{ treatmentDate: '2026-11-05', customerProgramId: 'x', sessionsUsed: 1 }], [{ id: 'x', pricePaid: 100000, totalSessions: 3 }])[0].amount).toBe(33333);
   expect(m.unusedBalance).toBe(240000);      // p1 잔여 8회 × 30,000 (완료·기간제 제외)
   expect(m.cogs).toBe(80000); expect(m.sga).toBe(150000);
   expect(m.breakEven).toBe(187500);          // 150,000 ÷ (1 − 0.2)

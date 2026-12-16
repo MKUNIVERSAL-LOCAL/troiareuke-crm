@@ -16,6 +16,7 @@ const PnlTrendChart = lazy(() => import('../../components/charts/PnlTrendChart')
 import { PaymentStore, CustomerStore, CustomerProgramStore, TreatmentLogStore, SettingsStore } from '../../lib/store';
 import RevenueMetricsCard from '../../components/RevenueMetricsCard';
 import { monthMetrics } from '../../lib/revenueMetricsRule';
+import { careRevenueRows, careRevenueTotal } from '../../lib/careRevenueRule'; // 관리 매출 탭 (오너 12-16)
 import { newCustomerRows, discountRows, unusedBalanceRows } from '../../lib/revenueDrilldownRule'; // 지표 근거 보기 (260)
 import { confirmIfDuplicatePayment } from '../../lib/duplicatePayment'; // 중복 결제 의심 경고 (264, GAP P-4)
 import { monthCloseBlock, isMonthClosed, monthlyTarget } from '../../lib/monthClose';
@@ -77,7 +78,7 @@ function periodLabel(months: string[], mode: PnlPeriodMode): string {
 
 export default function Sales() {
   const { user: authUser } = useAuth(); // 전화번호 마스킹 기준 역할 (리뷰 2026-11-18)
-  const [tab, setTab] = useState<'overview' | 'list' | 'expense' | 'pnl'>('overview');
+  const [tab, setTab] = useState<'overview' | 'list' | 'care' | 'expense' | 'pnl'>('overview');
   const [payments, setPayments] = useState<Payment[]>([]);
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -622,6 +623,10 @@ export default function Sales() {
     };
   }, [viewMonth, payments, customers, metricsTick]);
   const monthClosed = useMemo(() => isMonthClosed(viewMonth), [viewMonth, metricsTick]);
+  // 관리 매출 — 그 달 시술로 차감된 회차 × 회당 가격. 합계는 지표 카드 "회원권 실현"과 같은 규칙 (오너 12-16)
+  const careRows = useMemo(() => careRevenueRows(viewMonth, TreatmentLogStore.getAll(), CustomerProgramStore.getAll()), [viewMonth, payments, metricsTick]);
+  const careTotal = careRevenueTotal(careRows);
+  const careSessions = careRows.reduce((s, r) => s + r.sessions, 0);
   // 체크아웃 재예약 안내 성과 (243, GAP R-11 후속) — 추천이 없었던 달에는 줄 자체를 보여 주지 않는다
   const rebookStatsLine = useMemo(() => { const r = rebookStatsFor(viewMonth); return describeRebookSummary(r.summary, r.truncated); }, [viewMonth, payments, rebookTick]);
 
@@ -677,6 +682,9 @@ export default function Sales() {
         </button>
         <button onClick={() => setTab('list')} className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${tab === 'list' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-800'}`}>
           결제 내역 ({countPaymentUnits(monthAllPayments)})
+        </button>
+        <button onClick={() => setTab('care')} className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${tab === 'care' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-800'}`}>
+          관리 매출 ({careRows.length})
         </button>
         <button onClick={() => setTab('expense')} className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors whitespace-nowrap ${tab === 'expense' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-800'}`}>
           지출 내역 ({monthExpenses.length})
@@ -948,6 +956,70 @@ export default function Sales() {
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {tab === 'care' && (
+        <div className="space-y-5" data-testid="care-revenue">
+          <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+            <div className="bg-white rounded-2xl border border-gray-100 p-4">
+              <p className="text-xs text-gray-400 mb-2">관리 매출</p>
+              <p className="text-2xl font-bold text-[#1a3a8f]" data-testid="care-total">{formatPrice(careTotal)}</p>
+              <p className="text-xs text-gray-500 mt-1">시술로 차감된 회차 × 회당 가격</p>
+            </div>
+            <div className="bg-white rounded-2xl border border-gray-100 p-4">
+              <p className="text-xs text-gray-400 mb-2">차감 회차</p>
+              <p className="text-2xl font-bold text-gray-900">{careSessions}회</p>
+              <p className="text-xs text-gray-500 mt-1">관리 {careRows.length}건</p>
+            </div>
+            <div className="bg-white rounded-2xl border border-gray-100 p-4 col-span-2 lg:col-span-1">
+              <p className="text-xs text-gray-400 mb-2">이달 회원권 판매(결제)</p>
+              <p className="text-2xl font-bold text-gray-900">{formatPrice(metrics.programSold)}</p>
+              <p className="text-xs text-gray-500 mt-1">결제는 결제 내역, 관리로 소진된 몫은 이 탭</p>
+            </div>
+          </div>
+          <div className="bg-white rounded-2xl border border-gray-100 overflow-hidden">
+            {careRows.length === 0 ? (
+              <p className="p-10 text-center text-sm text-gray-400">이 달에 회차권을 차감한 관리가 없어요</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm min-w-[640px]">
+                  <thead className="bg-gray-50 text-xs text-gray-500">
+                    <tr>
+                      <th className="px-4 py-3 text-left font-semibold">날짜</th>
+                      <th className="px-4 py-3 text-left font-semibold">고객</th>
+                      <th className="px-4 py-3 text-left font-semibold">회원권(프로그램)</th>
+                      <th className="px-4 py-3 text-left font-semibold">담당</th>
+                      <th className="px-4 py-3 text-right font-semibold">차감</th>
+                      <th className="px-4 py-3 text-right font-semibold">회당 가격</th>
+                      <th className="px-4 py-3 text-right font-semibold">관리 매출</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {careRows.map(r => (
+                      <tr key={r.key} data-testid="care-row" className="border-t border-gray-100">
+                        <td className="px-4 py-3 text-gray-600 whitespace-nowrap">{formatDate(r.date)}</td>
+                        <td className="px-4 py-3 text-gray-900">{r.customerName || '—'}</td>
+                        <td className="px-4 py-3 text-gray-700">{r.programName || '—'}</td>
+                        <td className="px-4 py-3 text-gray-500">{r.staffName || '—'}</td>
+                        <td className="px-4 py-3 text-right tabular-nums">{r.sessions}회</td>
+                        <td className="px-4 py-3 text-right tabular-nums text-gray-500">{r.priced ? formatPrice(r.perSession) : '기간제'}</td>
+                        <td className="px-4 py-3 text-right tabular-nums font-semibold text-gray-900">{formatPrice(r.amount)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr className="border-t border-gray-200 bg-gray-50">
+                      <td colSpan={4} className="px-4 py-3 text-sm text-gray-600">합계 · 이달 지표의 "회원권 실현"과 같은 값</td>
+                      <td className="px-4 py-3 text-right font-semibold tabular-nums">{careSessions}회</td>
+                      <td />
+                      <td className="px-4 py-3 text-right font-bold text-gray-900 tabular-nums">{formatPrice(careTotal)}</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
